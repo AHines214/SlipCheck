@@ -1,0 +1,16 @@
+<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1"><title>Three-point replay</title>
+<style>body{background:#102236;color:#ecf4fc;font:17px/1.5 system-ui;max-width:670px;margin:5vh auto;padding:20px}small,h2{color:#79e1cb}textarea,input,button{box-sizing:border-box;max-width:100%;font:inherit;padding:10px;border:0;border-radius:8px;margin:8px 0}textarea{width:100%}button{background:#79e1cb;color:#102236;font-weight:bold;cursor:pointer}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;background:#19324a;padding:16px;border-radius:12px}label{display:block;margin-top:14px}</style>
+<small>NBA &nbsp; / &nbsp; LOCAL HISTORICAL ANALYSIS</small><h1>Three-point replay</h1>
+<p>Check how often each selection hit in up to 50 prior appearances. NBA box scores are included. Player A is only available in demo mode. These are historical results, not forecasts.</p>
+<label>Game date <input type=date id=day></label>
+<label>Optional cropped screenshot <input type=file id=pic accept="image/png,image/jpeg"></label>
+<label>One selection per line, all for the same game<textarea rows=4 id=slip placeholder="Desmond Bane over 2.5 made threes"></textarea></label>
+<label><input type=checkbox id=ok> I checked the date and every leg. All must hit, full game including overtime, appearances only.</label>
+<button id=run>Check history</button><pre id=out aria-live=polite>Waiting for a ticket</pre>
+<script>
+const el=id=>document.getElementById(id);
+async function post(path,body){let r=await fetch(path,{method:'POST',headers:{'X-Local':'1'},body});return r.json()}
+for(let id of ['slip','day','pic'])el(id).oninput=()=>{el('ok').checked=false;el('out').textContent='Check the selections before calculating.'};
+el('pic').onchange=async()=>{el('slip').value='';let f=el('pic').files[0];if(!f)return;let r=await post('/ocr',f);el('ok').checked=false;el('slip').value=r.text||'';el('out').textContent=r.summary||'Edit extracted text to match the example format.'};
+el('run').onclick=async()=>{let r=await post('/analyze',JSON.stringify({text:el('slip').value,day:el('day').value,confirmed:el('ok').checked}));let a=[r.summary];for(let l of r.legs||[])a.push(l.player+' '+l.side+' '+l.line+' • '+(l.hits==null?l.games+' eligible games, insufficient history':l.hits+'/'+l.games+' hit ('+(100*l.historical_rate).toFixed(1)+'%)\n'+l.first+' to '+l.last+' • '+l.mean_minutes+' min • '+l.mean_attempts+' attempts per game'));if(r.legs?.length>1&&r.all_hit_rate!=null)a.push('All hit together in '+(100*r.all_hit_rate).toFixed(1)+'% of games');el('out').textContent=a.join('\n\n')};
+</script>

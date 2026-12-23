@@ -1,0 +1,372 @@
+{
+  "NBA": {
+    "train": 3538,
+    "validation": 1169,
+    "baseline": {
+      "brier": 0.216369,
+      "loss": 0.621256
+    },
+    "candidates": [
+      {
+        "name": "Season scoring margin",
+        "brier": 0.212349,
+        "loss": 0.611486
+      },
+      {
+        "name": "Last 5 scoring margin",
+        "brier": 0.214176,
+        "loss": 0.616412
+      },
+      {
+        "name": "Rest days",
+        "brier": 0.214778,
+        "loss": 0.617815
+      },
+      {
+        "name": "Games in 7 days",
+        "brier": 0.215323,
+        "loss": 0.619248
+      },
+      {
+        "name": "Games in 14 days",
+        "brier": 0.215662,
+        "loss": 0.620015
+      },
+      {
+        "name": "Rest days \u00d7 Travel miles",
+        "brier": 0.215702,
+        "loss": 0.619802
+      },
+      {
+        "name": "Games in 7 days \u00d7 Travel miles",
+        "brier": 0.216041,
+        "loss": 0.620618
+      },
+      {
+        "name": "Rest days \u00d7 Last 5 win rate",
+        "brier": 0.216119,
+        "loss": 0.620818
+      },
+      {
+        "name": "Games in 14 days \u00d7 Travel miles",
+        "brier": 0.216136,
+        "loss": 0.620777
+      },
+      {
+        "name": "Last 5 scoring margin \u00d7 Last 5 win rate",
+        "brier": 0.216141,
+        "loss": 0.620866
+      },
+      {
+        "name": "Games in 7 days \u00d7 Season scoring margin",
+        "brier": 0.216145,
+        "loss": 0.620857
+      },
+      {
+        "name": "Games in 7 days \u00d7 Games in 14 days",
+        "brier": 0.21621,
+        "loss": 0.62086
+      },
+      {
+        "name": "Last 5 win rate",
+        "brier": 0.216225,
+        "loss": 0.620945
+      },
+      {
+        "name": "Travel miles \u00d7 Last 5 scoring margin",
+        "brier": 0.216228,
+        "loss": 0.620906
+      },
+      {
+        "name": "Games in 14 days \u00d7 Season scoring margin",
+        "brier": 0.216233,
+        "loss": 0.620975
+      },
+      {
+        "name": "Games in 14 days \u00d7 Last 5 win rate",
+        "brier": 0.216241,
+        "loss": 0.620968
+      },
+      {
+        "name": "Rest days \u00d7 Games in 14 days",
+        "brier": 0.21625,
+        "loss": 0.621002
+      },
+      {
+        "name": "Games in 14 days \u00d7 Season win rate",
+        "brier": 0.216289,
+        "loss": 0.62108
+      },
+      {
+        "name": "Games in 7 days \u00d7 Last 5 scoring margin",
+        "brier": 0.21632,
+        "loss": 0.621152
+      },
+      {
+        "name": "Games in 7 days \u00d7 Season win rate",
+        "brier": 0.216325,
+        "loss": 0.621198
+      },
+      {
+        "name": "Travel miles \u00d7 Season scoring margin",
+        "brier": 0.216333,
+        "loss": 0.621071
+      },
+      {
+        "name": "Rest days \u00d7 Games in 7 days",
+        "brier": 0.216359,
+        "loss": 0.621236
+      },
+      {
+        "name": "Travel miles \u00d7 Season win rate",
+        "brier": 0.216366,
+        "loss": 0.621256
+      },
+      {
+        "name": "Games in 7 days \u00d7 Last 5 win rate",
+        "brier": 0.216381,
+        "loss": 0.621276
+      },
+      {
+        "name": "Games in 14 days \u00d7 Last 5 scoring margin",
+        "brier": 0.216423,
+        "loss": 0.621376
+      },
+      {
+        "name": "Travel miles \u00d7 Last 5 win rate",
+        "brier": 0.216425,
+        "loss": 0.621379
+      },
+      {
+        "name": "Last 5 scoring margin \u00d7 Season scoring margin",
+        "brier": 0.216468,
+        "loss": 0.621421
+      },
+      {
+        "name": "Season scoring margin \u00d7 Season win rate",
+        "brier": 0.216476,
+        "loss": 0.621437
+      },
+      {
+        "name": "Rest days \u00d7 Season win rate",
+        "brier": 0.216494,
+        "loss": 0.621734
+      },
+      {
+        "name": "Last 5 scoring margin \u00d7 Season win rate",
+        "brier": 0.216555,
+        "loss": 0.621547
+      },
+      {
+        "name": "Last 5 win rate \u00d7 Season win rate",
+        "brier": 0.216616,
+        "loss": 0.621694
+      },
+      {
+        "name": "Travel miles",
+        "brier": 0.216633,
+        "loss": 0.62191
+      },
+      {
+        "name": "Last 5 win rate \u00d7 Season scoring margin",
+        "brier": 0.216639,
+        "loss": 0.621742
+      },
+      {
+        "name": "Rest days \u00d7 Season scoring margin",
+        "brier": 0.216715,
+        "loss": 0.622191
+      },
+      {
+        "name": "Rest days \u00d7 Last 5 scoring margin",
+        "brier": 0.217045,
+        "loss": 0.622674
+      }
+    ]
+  },
+  "NFL": {
+    "train": 633,
+    "validation": 213,
+    "baseline": {
+      "brier": 0.218612,
+      "loss": 0.627792
+    },
+    "candidates": [
+      {
+        "name": "Last 5 win rate \u00d7 Season scoring margin",
+        "brier": 0.214531,
+        "loss": 0.61764
+      },
+      {
+        "name": "Last 5 win rate \u00d7 Season win rate",
+        "brier": 0.214675,
+        "loss": 0.617701
+      },
+      {
+        "name": "Season scoring margin \u00d7 Season win rate",
+        "brier": 0.214769,
+        "loss": 0.618016
+      },
+      {
+        "name": "Last 5 scoring margin \u00d7 Season win rate",
+        "brier": 0.21481,
+        "loss": 0.618555
+      },
+      {
+        "name": "Last 5 scoring margin \u00d7 Last 5 win rate",
+        "brier": 0.215328,
+        "loss": 0.619935
+      },
+      {
+        "name": "Last 5 scoring margin \u00d7 Season scoring margin",
+        "brier": 0.216071,
+        "loss": 0.621764
+      },
+      {
+        "name": "Season scoring margin",
+        "brier": 0.216566,
+        "loss": 0.623252
+      },
+      {
+        "name": "Games in 7 days \u00d7 Games in 14 days",
+        "brier": 0.21723,
+        "loss": 0.624979
+      },
+      {
+        "name": "Rest days \u00d7 Games in 14 days",
+        "brier": 0.217272,
+        "loss": 0.625022
+      },
+      {
+        "name": "Travel miles \u00d7 Season win rate",
+        "brier": 0.217871,
+        "loss": 0.626047
+      },
+      {
+        "name": "Travel miles \u00d7 Last 5 win rate",
+        "brier": 0.217903,
+        "loss": 0.626264
+      },
+      {
+        "name": "Games in 7 days",
+        "brier": 0.218313,
+        "loss": 0.626813
+      },
+      {
+        "name": "Games in 14 days \u00d7 Last 5 scoring margin",
+        "brier": 0.218315,
+        "loss": 0.627317
+      },
+      {
+        "name": "Games in 14 days \u00d7 Travel miles",
+        "brier": 0.21838,
+        "loss": 0.627284
+      },
+      {
+        "name": "Travel miles \u00d7 Last 5 scoring margin",
+        "brier": 0.218588,
+        "loss": 0.627966
+      },
+      {
+        "name": "Travel miles",
+        "brier": 0.219025,
+        "loss": 0.628655
+      },
+      {
+        "name": "Rest days \u00d7 Last 5 win rate",
+        "brier": 0.219151,
+        "loss": 0.628821
+      },
+      {
+        "name": "Games in 14 days \u00d7 Season scoring margin",
+        "brier": 0.21931,
+        "loss": 0.629423
+      },
+      {
+        "name": "Travel miles \u00d7 Season scoring margin",
+        "brier": 0.219464,
+        "loss": 0.62955
+      },
+      {
+        "name": "Rest days \u00d7 Season win rate",
+        "brier": 0.219557,
+        "loss": 0.629489
+      },
+      {
+        "name": "Rest days \u00d7 Last 5 scoring margin",
+        "brier": 0.219772,
+        "loss": 0.629946
+      },
+      {
+        "name": "Games in 7 days \u00d7 Last 5 scoring margin",
+        "brier": 0.219806,
+        "loss": 0.630476
+      },
+      {
+        "name": "Rest days",
+        "brier": 0.22036,
+        "loss": 0.630768
+      },
+      {
+        "name": "Games in 7 days \u00d7 Season win rate",
+        "brier": 0.22051,
+        "loss": 0.631702
+      },
+      {
+        "name": "Games in 7 days \u00d7 Last 5 win rate",
+        "brier": 0.220581,
+        "loss": 0.631963
+      },
+      {
+        "name": "Games in 14 days \u00d7 Last 5 win rate",
+        "brier": 0.220614,
+        "loss": 0.632205
+      },
+      {
+        "name": "Last 5 scoring margin",
+        "brier": 0.220627,
+        "loss": 0.632219
+      },
+      {
+        "name": "Games in 14 days",
+        "brier": 0.22073,
+        "loss": 0.631997
+      },
+      {
+        "name": "Games in 7 days \u00d7 Season scoring margin",
+        "brier": 0.221182,
+        "loss": 0.633142
+      },
+      {
+        "name": "Last 5 win rate",
+        "brier": 0.221418,
+        "loss": 0.633627
+      },
+      {
+        "name": "Games in 14 days \u00d7 Season win rate",
+        "brier": 0.221442,
+        "loss": 0.633846
+      },
+      {
+        "name": "Rest days \u00d7 Season scoring margin",
+        "brier": 0.221727,
+        "loss": 0.633819
+      },
+      {
+        "name": "Rest days \u00d7 Games in 7 days",
+        "brier": 0.225198,
+        "loss": 0.641681
+      },
+      {
+        "name": "Rest days \u00d7 Travel miles",
+        "brier": 0.229864,
+        "loss": 0.652332
+      },
+      {
+        "name": "Games in 7 days \u00d7 Travel miles",
+        "brier": 0.2303,
+        "loss": 0.653417
+      }
+    ]
+  }
+}

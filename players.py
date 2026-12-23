@@ -1,0 +1,206 @@
+"""Local regular-season box scores. SQLite guest tables live alongside history.results."""
+import csv,datetime as dt,gzip,io,json,sqlite3,unicodedata,urllib.request
+from pathlib import Path
+from collections import defaultdict,Counter
+from zoneinfo import ZoneInfo
+import history
+ROOT=Path(__file__).resolve().parent
+NBA='https://github.com/sportsdataverse/sportsdataverse-data/releases/download/espn_nba_player_boxscores/player_box_{}.csv'
+NFL='https://github.com/nflverse/nflverse-data/releases/download/stats_player/stats_player_week_{}.csv.gz'
+SNAPS='https://github.com/nflverse/nflverse-data/releases/download/snap_counts/snap_counts_new_{}.csv.gz'
+SCHEMA="""
+CREATE TABLE IF NOT EXISTS box(
+ lg TEXT, day TEXT, club TEXT, opponent TEXT, pid TEXT, name TEXT, lookup TEXT, pos TEXT,
+ load INT, pts INT, reb INT, ast INT, triples INT, tpa INT, fga INT, fta INT, tov INT, oreb INT, starter INT,
+ passyd INT, rushyd INT, recyd INT, catches INT, att INT, rush INT, targets INT, offensive INT, defensive INT,
+ PRIMARY KEY(lg,day,club,pid)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS by_team ON box(lg,club,day);
+CREATE INDEX IF NOT EXISTS by_name ON box(lg,lookup,day);
+CREATE INDEX IF NOT EXISTS by_pid ON box(lg,pid,day);
+CREATE TABLE IF NOT EXISTS schedule(lg TEXT,day TEXT,away TEXT,home TEXT,start TEXT,venue TEXT,roof TEXT,surface TEXT,temperature TEXT,wind TEXT,neutral INT,extra INT, PRIMARY KEY(lg,day,away,home)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS availability(lg TEXT,day TEXT,club TEXT,note TEXT, PRIMARY KEY(lg,day,club)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS build_info(k TEXT PRIMARY KEY, v TEXT);
+"""
+def norm(name):
+    return ''.join(c for c in unicodedata.normalize('NFKD',name.casefold()) if c.isalnum())
+def numbers(row,cols):
+    return [int(float(row[c])) if row.get(c) not in ('','NA',None) else None for c in cols.split()]
+
+def nba(rows,valid):
+    for r in rows:
+        t=history.team('NBA',r['team_abbreviation'])
+        o=history.team('NBA',r['opponent_team_abbreviation'])
+        d=r['game_date']
+        if (d,t,o) not in valid or r['did_not_play'].lower()!='false':continue
+        name=r['athlete_display_name']
+        stats=numbers(r,'minutes points rebounds assists three_point_field_goals_made three_point_field_goals_attempted field_goals_attempted free_throws_attempted turnovers offensive_rebounds')
+        if not name or not r['athlete_id'] or None in stats[:6] or stats[4]>stats[5]:continue
+        yield ['NBA',d,t,o,r['athlete_id'],name,norm(name),r['athlete_position_abbreviation'],*stats,int(r['starter'].lower()=='true'),*([None]*9)]
+
+def nfl(snaps,stats,days):
+    byid={(r['week'],r['team'],r['player_id']):r for r in stats if r['season_type']=='REG'}
+    for r in snaps:
+        if r['game_type']!='REG' or r['game_id'] not in days:continue
+        off,de,st=numbers(r,'offense_snaps defense_snaps st_snaps')
+        if None in (off,de,st) or off+de+st<1:continue
+        pid=r['gsis_id']
+        s=byid.get((r['week'],r['team'],pid),{})
+        name=s.get('player_display_name') or r['player']
+        if not name or not pid:continue
+        stats=numbers(s,'passing_yards rushing_yards receiving_yards receptions attempts carries targets')
+        yield ['NFL',days[r['game_id']],history.team('NFL',r['team']),history.team('NFL',r['opponent']),pid,name,norm(name),r['position'],off+de+st,*([None]*10),*stats,off,de]
+
+def fixtures(lg,rows,valid):
+    for r in rows:
+        if lg=='NBA':
+            if r['season_type']!='2' or r['status_type_name'] not in ('STATUS_SCHEDULED','STATUS_FINAL'):continue
+            a,h=[history.team(lg,r[k+'_abbreviation']) for k in ('away','home')]
+            if {a,h}-history.TEAMS[lg] or 'championship' in r['notes_headline'].lower():continue
+            day=r['game_date']
+            if r['status_type_name']=='STATUS_FINAL' and (day,a,h) not in valid:continue
+            yield [lg,day,a,h,r['date'],r['venue_full_name'],'indoors','court','','',int(r['neutral_site'].lower()=='true'),max(0,int(float(r['status_period'] or 0))-4)]
+        else:
+            if r['game_type']!='REG' or int(r['season'])<2021 or not r['gametime']:continue
+            a,h=[history.team(lg,r[k+'_team']) for k in ('away','home')]
+            day=r['gameday']
+            start=dt.datetime.fromisoformat(day+'T'+r['gametime']).replace(tzinfo=ZoneInfo('America/New_York')).astimezone(dt.timezone.utc).isoformat()
+            yield [lg,day,a,h,start,r['stadium'],r['roof'],r['surface'],r['temp'],r['wind'],int(r['location']=='Neutral'),int(r['overtime'] or 0)]
+
+def load_season(db,lg,year,source,boxes,snaps=None):
+    valid={(d,u,v) for d,a,h in db.execute('SELECT day,away,home FROM results WHERE league=? AND season=?',(lg,year)) for u,v in [(a,h),(h,a)]}
+    if not valid:raise ValueError('Need final scores first')
+    schedule=list(fixtures(lg,source,valid))
+    if lg=='NBA': rows=nba(boxes,valid)
+    else:
+        days={r['game_id']:r['gameday'] for r in source if int(r['season'])==year and (r['gameday'],history.team(lg,r['away_team']),history.team(lg,r['home_team'])) in valid}
+        rows=nfl(snaps,boxes,days)
+    records=list(rows)
+    if not records:raise ValueError('Empty player feed')
+    if any(tuple(r[1:4]) not in valid for r in records):raise ValueError('Player team mismatch')
+    if len({(r[1],r[2],r[4]) for r in records})!=len(records):raise ValueError('Duplicate player game')
+    with db:
+        db.executemany('INSERT OR REPLACE INTO schedule VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',schedule)
+        db.executemany('INSERT OR REPLACE INTO box VALUES('+','.join('?'*28)+')',records)
+    print(lg,year,len(records),'player lines •',len({tuple(r[1:4]) for r in records}),'of',len(valid),'team games',flush=True)
+
+def fetch(url):
+    with urllib.request.urlopen(url,timeout=70) as response:
+        raw=response.read(45000001)
+    if len(raw)>45000000:raise ValueError('Unexpected file size')
+    if url.endswith('.gz'):raw=gzip.decompress(raw)
+    return csv.DictReader(io.StringIO(raw.decode('utf-8-sig')))
+
+def refresh(db):
+    today=dt.date.today()
+    for lg in ('NBA','NFL'):
+        try:
+            for y in range(2026,today.year+int(today.month>=8)):
+                if lg=='NBA':load_season(db,lg,y,list(fetch(history.NBA.format(y+1))),fetch(NBA.format(y+1)))
+                else:load_season(db,lg,y,list(fetch(history.NFL)),fetch(NFL.format(y)),fetch(SNAPS.format(y)))
+        except Exception as err:print(lg,'player refresh incomplete:',err,flush=True)
+
+def active(db):
+    return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='box'").fetchone() is not None
+
+def find(db,lg,name,cut,team=None):
+    if not active(db):return None
+    ids=db.execute('SELECT DISTINCT pid FROM box WHERE lg=? AND lookup=? AND day<?',(lg,norm(name),cut)).fetchall()
+    if len(ids)>1 and team:
+        ids=[i for i in ids if db.execute('SELECT 1 FROM box WHERE lg=? AND club=? AND pid=? AND day<?',(lg,team,i[0],cut)).fetchone()]
+    return ids[0][0] if len(ids)==1 else None
+
+def prior(db,name,cut):
+    pid=find(db,'NBA',name,cut)
+    if not pid:return []
+    return db.execute("SELECT day,load,tpa,triples FROM box WHERE lg='NBA' AND pid=? AND day<? ORDER BY day DESC LIMIT 50",(pid,cut)).fetchall()
+
+def game_log(db,lg,pid,cut):
+    cols='day,club,opponent,load,pts,reb,ast,triples,tpa' if lg=='NBA' else 'day,club,opponent,load,passyd,rushyd,recyd,catches'
+    rows=db.execute(f'SELECT {cols} FROM box WHERE lg=? AND pid=? AND day<? ORDER BY day DESC LIMIT 50',(lg,pid,cut))
+    return [dict(zip(cols.split(','),r)) for r in rows]
+
+def audit(db):
+    return [dict(league=l,season=y,lines=n,athletes=c,first=f,last=t,team_games=k,expected=m*2)
+        for l,y,n,c,f,t,k,m in db.execute("""WITH grouped AS (
+        SELECT league, season,count(*) n FROM results GROUP BY 1,2)
+        SELECT lg, r.season,count(*),count(distinct pid),min(b.day),max(b.day),count(distinct b.day||club),g.n
+        FROM box b JOIN results r ON lg=r.league AND b.day=r.day AND b.club IN(r.home,r.away)
+        JOIN grouped g ON g.league=r.league AND g.season=r.season
+        GROUP BY 1,2 ORDER BY 1,2""")]
+
+def bootstrap():
+    """Expand the read-only seed once. Never replace an existing user DB."""
+    import lzma,shutil,tempfile,os
+    dest=ROOT/'history.sqlite'
+    if not dest.exists():
+        print('Preparing local player database. First startup may take a minute.',flush=True)
+        with tempfile.TemporaryDirectory(dir=ROOT) as folder:
+            target=Path(folder)/'seed.sqlite'
+            with lzma.open(ROOT/'pack.db.xz') as src, target.open('wb') as out:shutil.copyfileobj(src,out)
+            temp=sqlite3.connect(target)
+            try:
+                temp.execute('PRAGMA temp_store=MEMORY')
+                temp.executescript(SCHEMA)
+                if temp.execute('PRAGMA quick_check').fetchone()!=('ok',):raise ValueError('Seed check failed')
+            finally:temp.close()
+            try:os.link(target,dest)
+            except FileExistsError:pass
+            except OSError:
+                if not dest.exists():os.rename(target,dest)
+    with sqlite3.connect(dest) as db:
+        if not active(db):raise RuntimeError('Please extract into a fresh folder. Keep the older release separate.')
+    db.close()
+
+PROPS={'NBA3PT':'triples','NBAPTS':'pts','NBAREB':'reb','NBAAST':'ast',
+       'NFLPASSYDS':'passyd','NFLRUSHYDS':'rushyd','NFLRECYDS':'recyd','NFLREC':'catches'}
+def prop(db,m,side,today=None):
+    """Require exact athlete and threshold matches and handle missing stat lines explicitly."""
+    import re
+    match=re.fullmatch(r'KX([A-Z0-9]+)-(\d\d[A-Z]{3}\d\d)([A-Z]+)-([A-Z0-9]+)-(\d+)',m['ticker'])
+    if not match or match[1] not in PROPS or side not in ('yes','no') or not active(db):return
+    label=re.fullmatch(r"([\w .’'\-]+?):\s+(\d+)\+(?: .*)?",m.get('yes_sub_title') or m.get('title') or '')
+    if not label or int(label[2])!=int(match[5]):return
+    threshold=int(label[2])
+    if m.get('floor_strike') is not None and float(m['floor_strike'])!=threshold-.5:return
+    lg=match[1][:3]
+    day=dt.datetime.strptime(match[2],'%y%b%d').date()
+    cut=min(day,today or dt.datetime.now(dt.timezone.utc).date())
+    pid=find(db,lg,label[1],str(cut))
+    if not pid:return
+    # The team's prefix must agree with the last recorded club. Withhold after unconfirmed transfers.
+    logs=game_log(db,lg,pid,str(cut))
+    if not logs:return
+    club=logs[0]['club']
+    codes=[club]+[k for k,v in history.ALIAS[lg].items() if v==club]
+    game_keys=['KX'+lg+'GAME-'+match[2]+match[3]+'-'+t for t in codes if match[4].startswith(t)]
+    game_key=next((k for k in game_keys if history.matchup(k)),None)
+    if not game_key:return
+    col=PROPS[match[1]]
+    good=[r for r in logs if r[col] is not None]
+    if not good:return
+    n=len(good)
+    hits=sum((r[col]>=threshold)==(side=='yes') for r in good)
+    message=f'Historical only • {hits}/{n} appearances ({hits/n:.1%})' if n>=20 else f'Only {n} appearances with usable stats. Minimum 20 for a rate.'
+    if len(logs)>n:message+=f' Missing stats in {len(logs)-n} of the last {len(logs)} appearances.'
+    return dict(game_key=game_key,history=message,player=dict(league=lg,id=pid,cutoff=str(cut),name=label[1],team=club,field=col,
+                day=str(day),games=n,average=round(sum(r[col] for r in good)/n,2),last=good[0]['day']))
+
+def update_availability(db,lg):
+    sport='basketball/nba' if lg=='NBA' else 'football/nfl'
+    with urllib.request.urlopen('https://site.api.espn.com/apis/site/v2/sports/'+sport+'/injuries',timeout=15) as f:
+        data=json.loads(f.read(8000000))
+    day=dt.datetime.fromisoformat(data['timestamp'].replace('Z','+00:00')).date().isoformat()
+    mapping=json.loads((ROOT/'teams.json').read_text())[lg]
+    groups=[]
+    for r in data['injuries']:
+        if r['displayName'] not in mapping:continue
+        ids=defaultdict(set)
+        for item in r['injuries']:
+            state=item.get('status')
+            if state in ('Out','Questionable','Doubtful','Injured Reserve','Day-To-Day'):
+                identity=(item.get('athlete') or {}).get('id') or item.get('id')
+                if identity:ids[state].add(identity)
+        if ids:groups.append((lg,day,mapping[r['displayName']],', '.join(f'{len(v)} {s.lower()}' for s,v in sorted(ids.items()))))
+    if not groups:raise ValueError('No availability summaries')
+    with db:db.executemany('INSERT OR REPLACE INTO availability VALUES(?,?,?,?)',groups)
+    print(lg,'availability summaries',day,len(groups),flush=True)

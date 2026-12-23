@@ -1,0 +1,1 @@
+{"version":"0.5","port":8768,"target":"WSL Ubuntu 24.04 CPU","stage":"player history and contextual feature screening","test_command":"bash run.sh check","next":"prospective snapshots and model evaluation","trained_ticket_model":false,"real_game_data_bundled":true,"phone_connected":false,"local_llm":"deferred"}
