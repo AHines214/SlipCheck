@@ -1,15 +1,60 @@
 # SlipCheck Context 0.5
 
-## Start on Windows with Ubuntu in WSL
+Local NBA/NFL context, player workload, and historical replay tool running on `http://127.0.0.1:8768`.
 
-Download SlipCheckContext.tar.gz into your betting neural network folder and open the Ubuntu terminal there. Stop any previous job with Ctrl+C if using the same terminal. Extract once.
+**Requirements:** Python 3.10+ (standard library only — `sqlite3`, `lzma`, `zoneinfo`). No `pip install`, login, or GPU required. Reserve about 150 MB of disk space for the first launch, which expands `pack.db.xz` into `history.sqlite` and builds indexes.
 
-    tar -xzf SlipCheckContext.tar.gz && cd SlipCheckContext
-    bash run.sh check && bash run.sh start
+## Run locally on macOS
 
-Keep the terminal open. Open http://127.0.0.1:8768 on your PC. For subsequent starts, use bash run.sh start from the new folder or double-click Start-Windows.cmd in the extracted folder. This is a loopback-only service. The phone-width interface does not enable remote access.
+1. Open **Terminal**, clone the repo, and enter the folder:
+   ```bash
+   git clone https://github.com/AHines214/SlipCheck.git
+   cd SlipCheck
+   ```
+2. Verify Python (`3.10+`), bootstrap the database, and run tests:
+   ```bash
+   bash run.sh check
+   ```
+3. Start the local server:
+   ```bash
+   bash run.sh start
+   ```
+4. Open **http://127.0.0.1:8768** in your browser. Keep Terminal open while using the app (`Ctrl+C` to stop).
+5. *(Optional)* For screenshot OCR, install Tesseract: `brew install tesseract`.
 
-Python 3.10+ with SQLite, lzma and system time zones is sufficient on Ubuntu 24.04. No pip installs, login or GPU required. Optional text recognition needs tesseract-ocr and its English language files. Reserve about 150 MB of space for startup. The first launch expands a compressed data snapshot and builds indexes. It leaves your previous app, imported logs and database separate. Re-import any personal logs into this version if needed. Never copy the old database over this one.
+## Run locally on Windows
+
+### Option A: Native Windows (PowerShell / Command Prompt)
+
+1. Install **Python 3.10+** (from python.org or Microsoft Store) and **Git**, then open **PowerShell**:
+   ```powershell
+   git clone https://github.com/AHines214/SlipCheck.git
+   cd SlipCheck
+   ```
+2. Bootstrap the database and run the test suite:
+   ```powershell
+   python -c "import players; players.bootstrap()"
+   python -m unittest
+   ```
+3. Start the local server:
+   ```powershell
+   python app.py
+   ```
+4. Open **http://127.0.0.1:8768** in your browser. Keep PowerShell open while using the app (`Ctrl+C` to stop).
+
+### Option B: Windows with WSL (Ubuntu 24.04)
+
+1. Open your Ubuntu WSL terminal, clone the repo, and run:
+   ```bash
+   git clone https://github.com/AHines214/SlipCheck.git
+   cd SlipCheck
+   bash run.sh check && bash run.sh start
+   ```
+2. Open **http://127.0.0.1:8768** in your Windows browser.
+3. For subsequent starts, run `bash run.sh start` or double-click `Start-Windows.cmd` (configured for `Ubuntu-24.04`).
+4. *(Optional)* For screenshot OCR in WSL: `sudo apt-get update && sudo apt-get install -y tesseract-ocr tesseract-ocr-eng`.
+
+> **Note:** This is a loopback-only service (`127.0.0.1:8768`). Do not copy an older `history.sqlite` over this version's database.
 
 ## First run
 
