@@ -99,6 +99,12 @@ function context(card,c,ticker){
   const g=details(card,'Recent games & venues');
   tabs(g,teams.map(t=>t.team),(a,i)=>table(a,['Date','vs','Score','Venue',...(c.league==='NFL'?['°F','Wind mph']:[])],teams[i].past.map(r=>[r.day,r.opponent,r.points+'–'+r.allowed,r.venue,...(c.league==='NFL'?[r.temp||'—',r.wind||'—']:[])])))
 }
+function probTier(p){
+  if(p==null)return {cls:'c-bad',card:'tier-bad',label:'LOW DATA'};
+  if(p<0.45)return {cls:'c-bad',card:'tier-bad',label:'IFFY'};
+  if(p<0.65)return {cls:'c-mid',card:'tier-mid',label:'TOSS-UP'};
+  return {cls:'c-good',card:'tier-good',label:'STRONG'};
+}
 function renderCombo(combo){
   if(!combo)return;
   const box=el(out,'article','','combo-top');
@@ -119,8 +125,11 @@ function renderCombo(combo){
   if(!cells.length)cells.push(['Combined metrics','Insufficient leg history']);
   for(const [name,value] of cells){const tile=el(grid,'div');el(tile,'span',name);el(tile,'strong',value)}
   if(combo.iffy?.length){
-    el(box,'small','IFFY LEGS (<50% OR LOW SAMPLE, WEAKEST FIRST)','estimated');
-    table(box,['Leg','Why flagged'],combo.iffy.map(x=>[x.label,x.detail]))
+    el(box,'small','IFFY & TOSS-UP LEGS (WEAKEST FIRST)','c-bad');
+    table(box,['Leg','Status / detail'],combo.iffy.map(x=>{
+      const t=probTier(x.rate);
+      return [td=>{const sp=el(td,'span',x.label,t.cls)},td=>{el(td,'span',x.detail,t.cls)}];
+    }))
   }
   if(sim?.top_pairs?.length){
     el(box,'small','KEY SAME-GAME CORRELATIONS (GAUSSIAN COPULA, '+sim.n_sims.toLocaleString()+' SIMS)','quiet');
@@ -137,24 +146,27 @@ function renderLegs(r){
   out.replaceChildren();msg.textContent=r.summary;
   renderCombo(r.combo);
   for(const l of r.legs||[]){
-    const card=el(out,'article');
-    el(card,'small',[l.league,l.side,l.stat].filter(Boolean).join(' • ').toUpperCase());
+    const md=l.model;
+    const refP=md?.prob??l.historical_rate??null;
+    const tier=probTier(refP);
+    const card=el(out,'article','',tier.card);
+    const top=el(card,'small',[l.league,l.side,l.stat].filter(Boolean).join(' • ').toUpperCase());
+    el(top,'span',tier.label,'badge '+tier.cls);
     el(card,'h2',l.player+' — '+l.side+' '+l.line+' '+(l.stat||''));
-    if(l.hits==null&&!l.model){
-      el(card,'p','Only '+l.games+' eligible appearances (minimum 20 for a rate).');
+    if(l.hits==null&&!md){
+      el(card,'p','Only '+l.games+' eligible appearances (minimum 20 for a rate).','c-bad');
     }else{
       const grid=el(card,'div','','cards');
-      const md=l.model;
       const items=[];
-      if(md?.prob!=null)items.push(['Model ('+md.confidence+')',(100*md.prob).toFixed(1)+'%']);
-      if(l.market_prob!=null)items.push(['Your % (market)',(100*l.market_prob).toFixed(1)+'%']);
-      if(md?.edge!=null)items.push(['Edge ('+md.verdict+')',(md.edge>=0?'+':'')+(100*md.edge).toFixed(1)+'%']);
-      if(l.hits!=null)items.push(['Raw 50g',(100*l.historical_rate).toFixed(1)+'% ('+l.hits+'/'+l.games+')']);
-      if(md?.last10_rate!=null)items.push(['Last 10',(100*md.last10_rate).toFixed(1)+'%']);
-      if(md?.club_rate!=null&&items.length<4)items.push([md.club+' ('+md.club_n+'g)',(100*md.club_rate).toFixed(1)+'%']);
-      if(!items.length)items.push(['Record',l.games+' games']);
-      for(const [k,v] of items){
-        const tile=el(grid,'div');el(tile,'span',k);el(tile,'strong',v)
+      if(md?.prob!=null)items.push(['Model ('+md.confidence+')',(100*md.prob).toFixed(1)+'%',tier.cls]);
+      if(l.market_prob!=null)items.push(['Your % (market)',(100*l.market_prob).toFixed(1)+'%','']);
+      if(md?.edge!=null)items.push(['Edge ('+md.verdict+')',(md.edge>=0?'+':'')+(100*md.edge).toFixed(1)+'%',md.edge>=0.03?'c-good':(md.edge<=-0.03?'c-bad':'c-mid')]);
+      if(l.hits!=null)items.push(['Raw 50g',(100*l.historical_rate).toFixed(1)+'% ('+l.hits+'/'+l.games+')',probTier(l.historical_rate).cls]);
+      if(md?.last10_rate!=null)items.push(['Last 10',(100*md.last10_rate).toFixed(1)+'%',probTier(md.last10_rate).cls]);
+      if(md?.club_rate!=null&&items.length<4)items.push([md.club+' ('+md.club_n+'g)',(100*md.club_rate).toFixed(1)+'%',probTier(md.club_rate).cls]);
+      if(!items.length)items.push(['Record',l.games+' games','']);
+      for(const [k,v,cls] of items){
+        const tile=el(grid,'div');el(tile,'span',k);el(tile,'strong',v,cls)
       }
       const extra=[l.first&&l.last?l.first+' to '+l.last:'',l.mean_value!=null?'avg '+l.mean_value:'',md?.opp&&md.opp_mult!==1?'vs '+md.opp+' ('+(md.opp_mult>1?'+':'')+((md.opp_mult-1)*100).toFixed(1)+'%)':'',l.mean_attempts!=null?l.mean_attempts+' 3PA/g':''].filter(Boolean).join(' · ');
       el(card,'p',extra+'. Historical appearances + statistical model, not a guarantee.','quiet')
@@ -166,9 +178,12 @@ function render(r){
   out.replaceChildren();msg.textContent=r.summary;
   renderCombo(r.items?.[0]?.combo);
   for(const m of r.items||[]){
-    const card=el(out,'article','',m.switch?'parent':'');
+    const mp=m.player?.model?.prob??m.player?.rate??null;
+    const tier=m.player?probTier(mp):null;
+    const card=el(out,'article','',m.switch?'parent':(tier?tier.card:''));
     const v=m.record;
-    el(card,'small',[v?.league,m.side,m.status].filter(Boolean).join(' • ').toUpperCase());
+    const top=el(card,'small',[v?.league,m.side,m.status].filter(Boolean).join(' • ').toUpperCase());
+    if(tier)el(top,'span',tier.label,'badge '+tier.cls);
     el(card,'h2',v?v.team+' vs '+v.opponent:m.label);
     if(v)el(card,'div',m.label+' · '+v.day,'quiet');
     if(m.quote)el(card,'p',m.quote,'quiet');
