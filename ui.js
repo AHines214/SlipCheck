@@ -135,8 +135,8 @@ function renderCombo(combo){
   const oneIn=x=>x>0&&x<1?' (~1 in '+Math.max(1,Math.round(1/x)).toLocaleString()+')':'';
   const cells=[];
   const sim=combo.sim;
-  if(sim?.correlated_prob!=null)cells.push(['Projected slip chance',pct(sim.correlated_prob)+oneIn(sim.correlated_prob)]);
-  if(sim?.market_corr_prob!=null)cells.push(['Market slip chance',pct(sim.market_corr_prob)+oneIn(sim.market_corr_prob)]);
+  if(sim?.correlated_prob!=null)cells.push(['Correlated odds',pct(sim.correlated_prob)+oneIn(sim.correlated_prob)]);
+  if(sim?.market_corr_prob!=null)cells.push(['Market correlated odds',pct(sim.market_corr_prob)+oneIn(sim.market_corr_prob)]);
   if(sim?.blended_prob!=null)cells.push(['Blended estimate',pct(sim.blended_prob)+oneIn(sim.blended_prob)]);
   if(sim?.combo_edge!=null)cells.push(['Slip value',(sim.combo_edge>=0?'+':'')+(100*sim.combo_edge).toFixed(2)+'%']);
   if(combo.market_implied!=null)cells.push(['Last trade implied',pct(combo.market_implied)+oneIn(combo.market_implied)]);
@@ -152,18 +152,32 @@ function renderCombo(combo){
       return [td=>{el(td,'span',capLegLabel(x.label),t.cls)},td=>{el(td,'span',x.detail.replace(/\bModel\b/g,'Projected').replace(/\braw\b/g,'past 50'),t.cls)}];
     }))
   }
-  if(sim?.top_pairs?.length){
-    el(box,'small','HOW THESE PICKS MOVE TOGETHER','quiet');
-    table(box,['Picks','Connection','Based on'],sim.top_pairs.map(x=>[x.pair.split(' ↔ ').map(capLegLabel).join(' ↔ '),(x.corr>=0?'+':'')+x.corr.toFixed(2),x.source.replace('data (','past ').replace('g) + prior',' games').replace('domain prior','sport trend')]))
-  }
-  if(combo.overlaps?.length){
-    el(box,'small','PAST GAMES TOGETHER','quiet');
-    table(box,['Group','Hit together','Games'],combo.overlaps.map(o=>[o.label,o.hits+'/'+o.games+' ('+(100*o.rate).toFixed(1)+'%)',o.games]))
-  }
   const notes=[];
-  if(combo.unsupported?.length)notes.push('Unsupported stat (not in weekly box scores): '+combo.unsupported.map(capLegLabel).join('; '));
+  if(combo.unsupported?.length)notes.push('Not in weekly NFL stats: '+combo.unsupported.map(capLegLabel).join('; '));
   if(combo.low_sample?.length)notes.push('Fewer than 20 games (still included): '+combo.low_sample.map(capLegLabel).join('; '));
   if(notes.length)el(box,'p',notes.join(' · ')+'.','quiet');
+  if(sim?.groups?.length||sim?.top_pairs?.length){
+    const topP=sim.groups?.length?Math.min(...sim.groups.map(g=>g.correlated_prob)):sim.correlated_prob;
+    const ct=probTier(topP);
+    const cbox=el(out,'article','',ct.card);
+    const hdr=el(cbox,'small','CORRELATED PICKS');
+    el(hdr,'span',ct.label,'badge '+ct.cls);
+    if(sim.groups?.length){
+      el(cbox,'h3','Correlated groups (all legs in group hit)');
+      table(cbox,['Group','Correlated chance','vs. Separate','Signal'],sim.groups.map(g=>{
+        const gt=probTier(g.correlated_prob);
+        return [capLegLabel(g.label),td=>{el(td,'span',pct(g.correlated_prob)+oneIn(g.correlated_prob),gt.cls)},pct(g.independent_prob)+(g.lift?' ('+g.lift.toFixed(2)+'×)':''),td=>{el(td,'span',gt.label,'badge '+gt.cls)}];
+      }))
+    }
+    if(sim.top_pairs?.length){
+      el(cbox,'h3','How these picks move together');
+      table(cbox,['Picks','How they move','Based on'],sim.top_pairs.map(x=>[
+        x.pair.split(' ↔ ').map(capLegLabel).join(' ↔ '),
+        td=>{el(td,'span',(x.corr>=0?'Together +':'Opposite ')+x.corr.toFixed(2),x.corr>=0?'c-good':'c-mid')},
+        x.source.replace('data (','past ').replace('g) + prior',' games').replace('domain prior','sport trend')
+      ]))
+    }
+  }
 }
 function renderLegs(r){
   out.replaceChildren();msg.textContent=r.summary;
@@ -253,7 +267,7 @@ function setBusy(on,title='Checking Slip',sub=''){
   const go=$('.go');if(go)go.disabled=on;
 }
 async function shrinkImage(file){
-  // Convert HEIC (on Safari) / downscale huge 4K iPhone screenshots to <=1400px PNG for fast, reliable OCR
+  // Convert HEIC (on Safari), auto-invert dark-mode screenshots, and resize to <=1400px PNG for crisp OCR
   try{
     const url=URL.createObjectURL(file);
     const img=await new Promise((res,rej)=>{const i=new Image();i.onload=()=>res(i);i.onerror=rej;i.src=url});
@@ -262,6 +276,18 @@ async function shrinkImage(file){
     const c=document.createElement('canvas');
     c.width=Math.round(img.width*scale);c.height=Math.round(img.height*scale);
     const ctx=c.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,c.width,c.height);ctx.drawImage(img,0,0,c.width,c.height);
+    // Sample average brightness; invert dark-mode screenshots (white text on dark bg) so Tesseract reads accurately
+    const imd=ctx.getImageData(0,0,c.width,c.height), px=imd.data;
+    let sum=0, step=4*16, cnt=0;
+    for(let i=0;i<px.length;i+=step){sum+=0.299*px[i]+0.587*px[i+1]+0.114*px[i+2];cnt++}
+    if(cnt&&sum/cnt<115){
+      for(let i=0;i<px.length;i+=4){
+        const lum=255-(0.299*px[i]+0.587*px[i+1]+0.114*px[i+2]);
+        const v=lum<120?Math.max(0,lum-25):Math.min(255,lum+25);
+        px[i]=px[i+1]=px[i+2]=v;
+      }
+      ctx.putImageData(imd,0,0);
+    }
     const blob=await new Promise(res=>c.toBlob(res,'image/png'));
     return blob||file;
   }catch{return file}

@@ -469,6 +469,59 @@ def simulate_combo(db, leg_specs, side='yes', allowed_misses=0, n_sims=4000, see
             blended_prob=round(0.5 * corr_prob + 0.5 * m_corr_p, 5),
         )
 
+    # Compute multi-leg correlated group chances (same-player & same-team clusters of 2+ legs)
+    groups = []
+    if k >= 2:
+        def eval_subset(idxs, label):
+            sub_k = len(idxs)
+            sub_p = [probs[i] for i in idxs]
+            sub_indep = math.prod(sub_p)
+            sub_R = [[R[a][b] for b in idxs] for a in idxs]
+            sub_L = cholesky_safe(sub_R)
+            sub_z = [norm_ppf(p) for p in sub_p]
+            rng_s = random.Random(seed + sum(idxs))
+            s_hits = 0
+            for _ in range(min(n_sims, 4000)):
+                g = [rng_s.gauss(0.0, 1.0) for _ in range(sub_k)]
+                ok = True
+                for a in range(sub_k):
+                    zi = 0.0
+                    row = sub_L[a]
+                    for b in range(a + 1):
+                        zi += row[b] * g[b]
+                    if zi >= sub_z[a]:
+                        ok = False
+                        break
+                if ok:
+                    s_hits += 1
+            sub_corr = s_hits / min(n_sims, 4000)
+            groups.append(dict(
+                label=label,
+                legs=sub_k,
+                correlated_prob=round(sub_corr, 4),
+                independent_prob=round(sub_indep, 4),
+                lift=round(sub_corr / sub_indep, 2) if sub_indep > 1e-6 else None,
+            ))
+
+        by_pid = defaultdict(list)
+        by_team = defaultdict(list)
+        for i, l in enumerate(usable):
+            if l.get('pid'):
+                by_pid[(l['pid'], l.get('club') or '')].append(i)
+            if l.get('club') and l.get('game'):
+                by_team[(l['club'], l['game'])].append(i)
+        seen_sets = set()
+        for (pid, club), idxs in by_pid.items():
+            if len(idxs) >= 2 and tuple(idxs) not in seen_sets:
+                seen_sets.add(tuple(idxs))
+                nm = usable[idxs[0]]['label'].split(' over ')[0].split(' under ')[0].split(' — ')[0]
+                eval_subset(idxs, f'{nm} ({len(idxs)} legs)')
+        for (club, game), idxs in by_team.items():
+            if len(idxs) >= 2 and tuple(idxs) not in seen_sets:
+                seen_sets.add(tuple(idxs))
+                eval_subset(idxs, f'{club} stack ({len(idxs)} legs)')
+        groups.sort(key=lambda g: g['legs'], reverse=True)
+
     # Expected misses (analytical, exact under marginals)
     exp_misses = sum(1.0 - p for p in probs)
     lift = round(corr_prob / indep_parent, 2) if indep_parent > 1e-6 else None
@@ -481,6 +534,7 @@ def simulate_combo(db, leg_specs, side='yes', allowed_misses=0, n_sims=4000, see
         used_legs=k,
         total_legs=len(leg_specs),
         top_pairs=pairs[:6],
+        groups=groups,
     )
     res.update(mkt_out)
     return res

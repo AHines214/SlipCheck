@@ -235,7 +235,7 @@ def analyze(db,q):
                 hits=sum(joint.values()),games=len(joint),rate=round(sum(joint.values())/len(joint),4) if joint else 0))
     if skipped:
         return dict(status='needs_details',
-            summary='Showing supported legs only. Unsupported/unrecognized lines skipped: '+' | '.join(skipped),
+            summary=f'{len(reports)} leg{"s" if len(reports)!=1 else ""} analyzed.',
             legs=reports,skipped=skipped,combo=combo,all_hit_rate=None)
     return dict(status='historical_only' if all('hits' in r for r in reports) else 'insufficient_data',
         summary=f'{len(reports)} leg{"s" if len(reports)!=1 else ""} analyzed.',
@@ -254,33 +254,46 @@ def replay(db):
         log_loss=sum(x for _,x in scores)/len(scores) if scores else None)
 
 def clean_ocr(text):
-    """Preserve single-line legs (incl. Yes/No · Player: X+ stat) and pair 2-line sportsbook rows."""
+    """Preserve single-line legs (incl. Yes/No · Player: X+ stat), rejoin wrapped lines, and pair 2-line rows."""
     prop_re=re.compile(r'^(?:(?:over|under|higher|lower|more|less|o|u)\s+\d{1,3}(?:\.\d+)?|\d{1,3}\+)\s+[a-z].*$',re.I)
     name_re=re.compile(r"^(?:(?:yes|no)\s*[·•:\-]\s*)?(?:[A-Z][\w.’'\-]*(?:\s+[A-Z][\w.’'\-]*){1,3}|[A-Z]{2,}[a-z][\w.’'\-]*):?$",re.I)
     single_leg_re=re.compile(r'^(?:(?:yes|no)\s*[·•:\-]\s*)?[\w .’\'\-]+:?\s+(?:(?:over|under|higher|lower|more|less|o|u)\s+\d{1,3}(?:\.\d+)?|\d{1,3}\+)\s+[a-z]',re.I)
-    out=[]; pending=None
+    wrap_end=re.compile(r'(?:\d+\+|\d+\.5|\b(?:over|under|higher|lower|more|less|passing|rushing|receiving|pass|rush|rec|anytime|made))$',re.I)
+    lines=[]
     for raw in text.splitlines():
         s=raw.strip().strip('.,;:')
         if not s: continue
         if NOISE_RE.fullmatch(s): continue
         if MATCHUP_RE.fullmatch(s) and not re.search(r'\d',s): continue
         if re.search(r'\b(picks?|power play|flex play|entry|to win|payout)\b',s,re.I): continue
-        # Strip leading icon/bullet OCR noise when a prop line or single-line leg follows
         s_clean=re.sub(r'^[^\w]+|(?:^[a-z]{1,2}\s+(?=(?:over|under|higher|lower|more|less|yes|no)\b))','',s,flags=re.I).strip()
-        if LEG_RE.fullmatch(re.sub(r'\s+',' ',s_clean)) or single_leg_re.match(s_clean):
+        if s_clean: lines.append(s_clean)
+    # Rejoin narrow iPhone-wrapped lines (e.g. "C.J. Stroud: 2+ passing" + "TDs 43%")
+    joined=[]; i=0
+    while i<len(lines):
+        cur=lines[i]
+        if i+1<len(lines) and wrap_end.search(cur) and re.match(r'^[a-zA-Z+]',lines[i+1]) and not name_re.fullmatch(lines[i+1]):
+            joined.append(cur+' '+lines[i+1])
+            i+=2
+        else:
+            joined.append(cur)
+            i+=1
+    out=[]; pending=None
+    for s in joined:
+        if LEG_RE.fullmatch(re.sub(r'\s+',' ',s)) or single_leg_re.match(s):
             if pending: pending=None
-            out.append(s_clean)
+            out.append(s)
             continue
-        if pending and prop_re.match(s_clean):
-            out.append(pending.rstrip(':')+' '+s_clean)
+        if pending and prop_re.match(s):
+            out.append(pending.rstrip(':')+' '+s)
             pending=None
             continue
         if pending:
             pending=None
-        if prop_re.match(s_clean):
-            out.append(s_clean)
-        elif name_re.match(s_clean):
-            pending=s_clean
+        if prop_re.match(s):
+            out.append(s)
+        elif name_re.match(s):
+            pending=s
     return '\n'.join(out) if out else text.strip()
 
 def ocr(data):
