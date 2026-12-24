@@ -159,7 +159,17 @@ def analyze(db,q):
     skipped_combo=[f"{r['player']} {r['side']} {r['line']} {r['stat']}" for r in reports if 'historical_rate' not in r]+list(skipped)
     combo=None
     if len(reports)>1 or used:
-        combo=dict(side='yes',total_legs=len(reports)+len(skipped),used_legs=len(used),skipped=skipped_combo,allowed_misses=0,overlaps=[])
+        iffy=[]
+        for r in reports:
+            lbl=f"{r['player']} {r['side']} {r['line']} {r['stat']}"
+            if 'historical_rate' not in r:
+                iffy.append(dict(label=lbl,rate=None,detail=f"Low sample ({r['games']} games)"))
+            elif r['historical_rate']<0.5:
+                iffy.append(dict(label=lbl,rate=r['historical_rate'],detail=f"{r['hits']}/{r['games']} ({100*r['historical_rate']:.1f}%)"))
+        for s in skipped:
+            iffy.append(dict(label=s,rate=None,detail='Unsupported/unrecognized'))
+        iffy.sort(key=lambda x:(x['rate'] is None,x['rate'] if x['rate'] is not None else 1))
+        combo=dict(side='yes',total_legs=len(reports)+len(skipped),used_legs=len(used),skipped=skipped_combo,allowed_misses=0,overlaps=[],iffy=iffy)
         if used:
             combo['independent_product']=round(math.prod(r['historical_rate'] for r in used),6)
         if joint is not None and not skipped and len(reports)>1:

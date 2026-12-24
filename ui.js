@@ -105,12 +105,17 @@ function renderCombo(combo){
   el(box,'small','COMBINED SUMMARY • '+(combo.side||'yes').toUpperCase());
   const grid=el(box,'div','','cards');
   const pct=x=>x==null?'—':(100*x).toFixed(x<0.01?2:1)+'%';
+  const oneIn=x=>x>0&&x<1?' (~1 in '+Math.max(1,Math.round(1/x)).toLocaleString()+')':'';
   const cells=[];
-  if(combo.independent_product!=null)cells.push(['Naive product ('+combo.used_legs+'/'+combo.total_legs+' legs)',pct(combo.independent_product)]);
-  if(combo.market_implied!=null)cells.push(['Last trade implied',pct(combo.market_implied)+' ($'+combo.last_price.toFixed(4)+')']);
+  if(combo.independent_product!=null)cells.push(['Naive product ('+combo.used_legs+'/'+combo.total_legs+' legs)',pct(combo.independent_product)+oneIn(combo.independent_product)]);
+  if(combo.market_implied!=null)cells.push(['Last trade implied',pct(combo.market_implied)+oneIn(combo.market_implied)]);
   if(combo.ask_price!=null)cells.push(['Current '+combo.side.toUpperCase()+' ask','$'+combo.ask_price.toFixed(4)]);
   if(!cells.length)cells.push(['Combined metrics','Insufficient leg history']);
   for(const [name,value] of cells){const tile=el(grid,'div');el(tile,'span',name);el(tile,'strong',value)}
+  if(combo.iffy?.length){
+    el(box,'small','IFFY LEGS (<50% OR LOW SAMPLE, WEAKEST FIRST)','estimated');
+    table(box,['Leg','Why flagged'],combo.iffy.map(x=>[x.label,x.detail]))
+  }
   if(combo.overlaps?.length){
     el(box,'small','EMPIRICAL SAME-GAME OVERLAPS','quiet');
     table(box,['Group','Hit rate','Overlap games'],combo.overlaps.map(o=>[o.label,o.hits+'/'+o.games+' ('+(100*o.rate).toFixed(1)+'%)',o.games]))

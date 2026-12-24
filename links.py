@@ -169,7 +169,17 @@ def combo_summary(m,side,leg_cards,db):
             used.append(c)
         else:
             skipped.append(c.get('label') or c.get('ticker','leg'))
-    out=dict(side=side,total_legs=len(leg_cards),used_legs=len(used),skipped=skipped,allowed_misses=misses,overlaps=[])
+    out=dict(side=side,total_legs=len(leg_cards),used_legs=len(used),skipped=skipped,allowed_misses=misses,overlaps=[],iffy=[])
+    for c in leg_cards:
+        p=c.get('player')
+        lbl=c.get('label') or c.get('ticker','leg')
+        if not p:
+            out['iffy'].append(dict(label=lbl,rate=None,detail='No local history'))
+        elif p.get('games',0)<20 or p.get('rate') is None:
+            out['iffy'].append(dict(label=lbl,rate=None,detail=f"Low sample ({p.get('games',0)} games)"))
+        elif p['rate']<0.5:
+            out['iffy'].append(dict(label=lbl,rate=round(p['rate'],4),detail=f"{p.get('hits','?')}/{p['games']} ({100*p['rate']:.1f}%)"))
+    out['iffy'].sort(key=lambda x:(x['rate'] is None,x['rate'] if x['rate'] is not None else 1))
     lp=m.get('last_price_dollars')
     if lp is not None:
         try:
