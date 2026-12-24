@@ -1,5 +1,5 @@
 """Single-user local NBA historical replay. Python 3.10+."""
-import history,players,features
+import history,players,features,model
 import csv, datetime as dt, json, math, os, pathlib, re, sqlite3, subprocess, sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
@@ -135,11 +135,27 @@ def analyze(db,q):
         if not legs:
             raise ValueError('No supported legs found. Unrecognized: '+', '.join(skipped)+'. Supported formats: "Player over 219.5 pass yards", "Player: 200+ passing yards", or "Player more 2.5 threes".')
     except ValueError as e: return dict(status='needs_details',summary=str(e))
-    reports=[]; joint=None
+    reports=[]; joint=None; specs=[]
+    active_db=players.active(db)
     for name,side,line,lg,col,label in legs:
         rows=prior_for(db,lg,col,name,cut)
         n=len(rows)
         report=dict(player=name,side=side,line=line,league=lg,stat=label,games=n)
+        if active_db:
+            pid=players.find(db,lg,name,cut)
+            if pid:
+                fit=model.fit_leg(db,lg,pid,col,side,line,cut)
+                if fit['model_prob'] is not None:
+                    pos_row=db.execute("SELECT pos FROM box WHERE lg=? AND pid=? ORDER BY day DESC LIMIT 1",(lg,pid)).fetchone()
+                    report['model']=dict(prob=fit['model_prob'],last10_rate=fit['last10_rate'],club_rate=fit['club_rate'],
+                        club_n=fit['club_n'],club=fit['club'],opp=fit['opponent'],opp_mult=fit['opp_mult'],
+                        w_mean=fit['w_mean'],confidence=fit['confidence'])
+                    game_tag=''
+                    if fit['club'] and fit['opponent']:
+                        game_tag='|'.join(sorted([fit['club'],fit['opponent']]))
+                    specs.append(dict(label=f'{name} {side} {line} {label}',lg=lg,pid=pid,stat=col,side=side,
+                        threshold=line,cut=cut,club=fit['club'],game=game_tag,
+                        pos=(pos_row[0] if pos_row else ''),model_prob=fit['model_prob'],rows=fit['rows']))
         if n>=20:
             by_day={d:(k>line if side=='over' else k<line) for d,_,_,k in rows}
             hits=sum(by_day.values())
@@ -158,18 +174,25 @@ def analyze(db,q):
     used=[r for r in reports if 'historical_rate' in r]
     skipped_combo=[f"{r['player']} {r['side']} {r['line']} {r['stat']}" for r in reports if 'historical_rate' not in r]+list(skipped)
     combo=None
-    if len(reports)>1 or used:
+    if len(reports)>1 or used or specs:
         iffy=[]
         for r in reports:
             lbl=f"{r['player']} {r['side']} {r['line']} {r['stat']}"
-            if 'historical_rate' not in r:
-                iffy.append(dict(label=lbl,rate=None,detail=f"Low sample ({r['games']} games)"))
+            mp=(r.get('model') or {}).get('prob')
+            if mp is not None and mp<0.5:
+                raw_txt=f" · raw {100*r['historical_rate']:.1f}%" if 'historical_rate' in r else f" · {r['games']}g"
+                iffy.append(dict(label=lbl,rate=mp,detail=f"Model {100*mp:.1f}%{raw_txt}"))
+            elif 'historical_rate' not in r:
+                iffy.append(dict(label=lbl,rate=None,detail=f"Low sample ({r['games']} games)"+(f" · model {100*mp:.1f}%" if mp is not None else '')))
             elif r['historical_rate']<0.5:
-                iffy.append(dict(label=lbl,rate=r['historical_rate'],detail=f"{r['hits']}/{r['games']} ({100*r['historical_rate']:.1f}%)"))
+                iffy.append(dict(label=lbl,rate=r['historical_rate'],detail=f"{r['hits']}/{r['games']} ({100*r['historical_rate']:.1f}%)"+(f" · model {100*mp:.1f}%" if mp is not None else '')))
         for s in skipped:
             iffy.append(dict(label=s,rate=None,detail='Unsupported/unrecognized'))
         iffy.sort(key=lambda x:(x['rate'] is None,x['rate'] if x['rate'] is not None else 1))
         combo=dict(side='yes',total_legs=len(reports)+len(skipped),used_legs=len(used),skipped=skipped_combo,allowed_misses=0,overlaps=[],iffy=iffy)
+        if specs:
+            sim=model.simulate_combo(db,specs,side='yes',allowed_misses=0,n_sims=6000)
+            if sim: combo['sim']=sim
         if used:
             combo['independent_product']=round(math.prod(r['historical_rate'] for r in used),6)
         if joint is not None and not skipped and len(reports)>1:

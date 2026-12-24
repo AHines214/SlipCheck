@@ -1,6 +1,6 @@
 """Public Kalshi & Polymarket market lookup. Never request pasted URLs directly."""
 import datetime as dt
-import history,features,players
+import history,features,players,model
 import http.client
 import urllib.request, urllib.error
 import json
@@ -159,7 +159,7 @@ def describe(m,side,db,analyze,choose=False):
     return card
 
 def combo_summary(m,side,leg_cards,db):
-    """Descriptive combo metrics: Kalshi print, naive uncorrelated product, and empirical same-game overlaps."""
+    """Combo metrics: correlated copula model, Kalshi print, naive product, iffy legs, and empirical overlaps."""
     import math
     misses=m.get('allowed_leg_misses',0)
     used=[]; skipped=[]
@@ -170,15 +170,48 @@ def combo_summary(m,side,leg_cards,db):
         else:
             skipped.append(c.get('label') or c.get('ticker','leg'))
     out=dict(side=side,total_legs=len(leg_cards),used_legs=len(used),skipped=skipped,allowed_misses=misses,overlaps=[],iffy=[])
+    # Fit recency/club/opponent model for every player leg when DB is active
+    specs=[]
+    if players.active(db):
+        for c in leg_cards:
+            p=c.get('player')
+            if not (p and p.get('league') and p.get('id') and p.get('cutoff') and p.get('field')):
+                continue
+            gk=c.get('game_key','')
+            opp=None
+            if gk:
+                try:
+                    info=history.matchup(gk)
+                    if info:
+                        _,a,h,_=info
+                        opp=h if p.get('team')==a else a
+                except Exception: pass
+            pos_row=db.execute("SELECT pos FROM box WHERE lg=? AND pid=? ORDER BY day DESC LIMIT 1",(p['league'],p['id'])).fetchone()
+            fit=model.fit_leg(db,p['league'],p['id'],p['field'],p.get('side','yes'),p['threshold']-0.5,p['cutoff'],opponent=opp)
+            p['model']=dict(prob=fit['model_prob'],last10_rate=fit['last10_rate'],club_rate=fit['club_rate'],
+                club_n=fit['club_n'],club=fit['club'],opp=fit['opponent'],opp_mult=fit['opp_mult'],
+                w_mean=fit['w_mean'],confidence=fit['confidence'])
+            if fit['model_prob'] is not None:
+                specs.append(dict(label=p['name'],lg=p['league'],pid=p['id'],stat=p['field'],
+                    side=p.get('side','yes'),threshold=p['threshold']-0.5,cut=p['cutoff'],
+                    club=p.get('team') or fit['club'],game=gk,pos=(pos_row[0] if pos_row else ''),
+                    model_prob=fit['model_prob'],rows=fit['rows']))
+        if specs:
+            sim=model.simulate_combo(db,specs,side=side,allowed_misses=misses,n_sims=6000)
+            if sim: out['sim']=sim
     for c in leg_cards:
         p=c.get('player')
         lbl=c.get('label') or c.get('ticker','leg')
+        mp=(p.get('model') or {}).get('prob') if p else None
         if not p:
             out['iffy'].append(dict(label=lbl,rate=None,detail='No local history'))
+        elif mp is not None and mp<0.5:
+            out['iffy'].append(dict(label=lbl,rate=round(mp,4),detail=f"Model {100*mp:.1f}% · raw {100*p['rate']:.1f}%"))
         elif p.get('games',0)<20 or p.get('rate') is None:
-            out['iffy'].append(dict(label=lbl,rate=None,detail=f"Low sample ({p.get('games',0)} games)"))
+            out['iffy'].append(dict(label=lbl,rate=None,detail=f"Low sample ({p.get('games',0)} games)"+(f" · model {100*mp:.1f}%" if mp is not None else '')))
         elif p['rate']<0.5:
-            out['iffy'].append(dict(label=lbl,rate=round(p['rate'],4),detail=f"{p.get('hits','?')}/{p['games']} ({100*p['rate']:.1f}%)"))
+            detail=f"{p.get('hits','?')}/{p['games']} ({100*p['rate']:.1f}%)"+(f" · model {100*mp:.1f}%" if mp is not None else '')
+            out['iffy'].append(dict(label=lbl,rate=round(mp if mp is not None else p['rate'],4),detail=detail))
     out['iffy'].sort(key=lambda x:(x['rate'] is None,x['rate'] if x['rate'] is not None else 1))
     lp=m.get('last_price_dollars')
     if lp is not None:
