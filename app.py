@@ -275,7 +275,7 @@ if __name__=='__main__':
         DB.close()
         BIND_HOST=os.environ.get('BIND_HOST','127.0.0.1')
         PORT=int(os.environ.get('PORT','8768'))
-        PUBLIC_ORIGIN=os.environ.get('PUBLIC_ORIGIN','').rstrip('/')
+        PUBLIC_ORIGIN=(os.environ.get('PUBLIC_ORIGIN') or os.environ.get('RENDER_EXTERNAL_URL','')).rstrip('/')
         PUBLIC_HOST=urlparse(PUBLIC_ORIGIN).netloc if PUBLIC_ORIGIN else ''
         HOST=f'{BIND_HOST}:{PORT}'; ORIGIN=PUBLIC_ORIGIN or f'http://{HOST}'
         print(ORIGIN,'Synthetic demo' if demo else 'Local database',flush=True)
