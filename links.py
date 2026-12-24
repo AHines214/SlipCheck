@@ -188,14 +188,28 @@ def combo_summary(m,side,leg_cards,db):
                 except Exception: pass
             pos_row=db.execute("SELECT pos FROM box WHERE lg=? AND pid=? ORDER BY day DESC LIMIT 1",(p['league'],p['id'])).fetchone()
             fit=model.fit_leg(db,p['league'],p['id'],p['field'],p.get('side','yes'),p['threshold']-0.5,p['cutoff'],opponent=opp)
-            p['model']=dict(prob=fit['model_prob'],last10_rate=fit['last10_rate'],club_rate=fit['club_rate'],
+            md=dict(prob=fit['model_prob'],last10_rate=fit['last10_rate'],club_rate=fit['club_rate'],
                 club_n=fit['club_n'],club=fit['club'],opp=fit['opponent'],opp_mult=fit['opp_mult'],
                 w_mean=fit['w_mean'],confidence=fit['confidence'])
+            mkt_p=None
+            qtxt=c.get('quote','')
+            # Try to grab leg's implied market price from ask/quote string
+            import re as _re
+            mq=_re.search(r'\$(\d*\.\d+)',qtxt)
+            if mq:
+                mv=float(mq.group(1))
+                if 0<mv<1:
+                    mkt_p=round(mv,4)
+                    md['market_prob']=mkt_p
+                    if fit['model_prob'] is not None:
+                        md['edge']=round(fit['model_prob']-mkt_p,4)
+                        md['verdict']='value' if md['edge']>=0.03 else ('fade' if md['edge']<=-0.03 else 'fair')
+            p['model']=md
             if fit['model_prob'] is not None:
                 specs.append(dict(label=p['name'],lg=p['league'],pid=p['id'],stat=p['field'],
                     side=p.get('side','yes'),threshold=p['threshold']-0.5,cut=p['cutoff'],
                     club=p.get('team') or fit['club'],game=gk,pos=(pos_row[0] if pos_row else ''),
-                    model_prob=fit['model_prob'],rows=fit['rows']))
+                    model_prob=fit['model_prob'],market_prob=mkt_p,rows=fit['rows']))
         if specs:
             sim=model.simulate_combo(db,specs,side=side,allowed_misses=misses,n_sims=6000)
             if sim: out['sim']=sim

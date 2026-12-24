@@ -414,10 +414,44 @@ def simulate_combo(db, leg_specs, side='yes', allowed_misses=0, n_sims=4000, see
         raw_corr = hits / n_sims
         corr_prob = (1.0 - raw_corr) if side == 'no' else raw_corr
 
+    # If market probabilities were provided for every usable leg, simulate them through the SAME copula
+    mkt_out = {}
+    if all(l.get('market_prob') is not None for l in usable):
+        mp = [float(l['market_prob']) for l in usable]
+        m_indep = math.prod(mp)
+        m_indep_p = (1.0 - m_indep) if side == 'no' else m_indep
+        if k == 1:
+            m_corr_p = mp[0] if side == 'yes' else (1.0 - mp[0])
+        else:
+            mz_cut = [norm_ppf(p) for p in mp]
+            rng_m = random.Random(seed)
+            miss_cap = int(allowed_misses or 0)
+            mhits = 0
+            for _ in range(n_sims):
+                g = [rng_m.gauss(0.0, 1.0) for _ in range(k)]
+                misses = 0
+                for i in range(k):
+                    zi = 0.0
+                    row = L[i]
+                    for j in range(i + 1):
+                        zi += row[j] * g[j]
+                    if zi >= mz_cut[i]:
+                        misses += 1
+                if misses <= miss_cap:
+                    mhits += 1
+            m_raw = mhits / n_sims
+            m_corr_p = (1.0 - m_raw) if side == 'no' else m_raw
+        mkt_out = dict(
+            market_indep_prob=round(m_indep_p, 5),
+            market_corr_prob=round(m_corr_p, 5),
+            combo_edge=round(corr_prob - m_corr_p, 5),
+            blended_prob=round(0.5 * corr_prob + 0.5 * m_corr_p, 5),
+        )
+
     # Expected misses (analytical, exact under marginals)
     exp_misses = sum(1.0 - p for p in probs)
     lift = round(corr_prob / indep_parent, 2) if indep_parent > 1e-6 else None
-    return dict(
+    res = dict(
         correlated_prob=round(corr_prob, 5),
         independent_prob=round(indep_parent, 5),
         corr_lift=lift,
@@ -427,6 +461,8 @@ def simulate_combo(db, leg_specs, side='yes', allowed_misses=0, n_sims=4000, see
         total_legs=len(leg_specs),
         top_pairs=pairs[:6],
     )
+    res.update(mkt_out)
+    return res
 
 
 # ---------- Strict walk-forward out-of-sample backtest ----------

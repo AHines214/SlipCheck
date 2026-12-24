@@ -99,6 +99,28 @@ def normalize_lines(raw):
             i+=1
     return out
 
+def parse_market_prob(line):
+    """Extract implied probability from trailing %, American odds, decimal odds, or $price."""
+    s=line.strip()
+    m=re.search(r'(\d{1,2}(?:\.\d+)?|100)\s*%\s*$',s)
+    if m:
+        v=float(m.group(1))/100.0
+        return round(v,4) if 0<v<1 else None
+    m=re.search(r'\$\s*(0?\.\d+)\s*$',s)
+    if m:
+        v=float(m.group(1))
+        return round(v,4) if 0<v<1 else None
+    m=re.search(r'@\s*(\d+\.\d+)\s*$',s)
+    if m:
+        d=float(m.group(1))
+        return round(1.0/d,4) if d>1.0 else None
+    m=re.search(r'([+-]\d{3,4})\s*$',s)
+    if m:
+        a=int(m.group(1))
+        if a<=-100: return round((-a)/((-a)+100.0),4)
+        if a>=100: return round(100.0/(a+100.0),4)
+    return None
+
 def parse(line):
     s=re.sub(r'\s+',' ',line.strip())
     m=LEG_RE.fullmatch(s)
@@ -130,32 +152,39 @@ def analyze(db,q):
         if q.get('confirmed') is not True: raise ValueError('Confirm all selections, game date and rules first.')
         legs=[]; skipped=[]
         for s in lines:
-            try: legs.append(parse(s))
+            try: legs.append((*parse(s),parse_market_prob(s)))
             except ValueError: skipped.append(s.strip())
         if not legs:
             raise ValueError('No supported legs found. Unrecognized: '+', '.join(skipped)+'. Supported formats: "Player over 219.5 pass yards", "Player: 200+ passing yards", or "Player more 2.5 threes".')
     except ValueError as e: return dict(status='needs_details',summary=str(e))
     reports=[]; joint=None; specs=[]
     active_db=players.active(db)
-    for name,side,line,lg,col,label in legs:
+    for name,side,line,lg,col,label,mkt_p in legs:
         rows=prior_for(db,lg,col,name,cut)
         n=len(rows)
         report=dict(player=name,side=side,line=line,league=lg,stat=label,games=n)
+        if mkt_p is not None:
+            report['market_prob']=mkt_p
         if active_db:
             pid=players.find(db,lg,name,cut)
             if pid:
                 fit=model.fit_leg(db,lg,pid,col,side,line,cut)
                 if fit['model_prob'] is not None:
                     pos_row=db.execute("SELECT pos FROM box WHERE lg=? AND pid=? ORDER BY day DESC LIMIT 1",(lg,pid)).fetchone()
-                    report['model']=dict(prob=fit['model_prob'],last10_rate=fit['last10_rate'],club_rate=fit['club_rate'],
+                    md=dict(prob=fit['model_prob'],last10_rate=fit['last10_rate'],club_rate=fit['club_rate'],
                         club_n=fit['club_n'],club=fit['club'],opp=fit['opponent'],opp_mult=fit['opp_mult'],
                         w_mean=fit['w_mean'],confidence=fit['confidence'])
+                    if mkt_p is not None:
+                        md['edge']=round(fit['model_prob']-mkt_p,4)
+                        md['verdict']='value' if md['edge']>=0.03 else ('fade' if md['edge']<=-0.03 else 'fair')
+                    report['model']=md
                     game_tag=''
                     if fit['club'] and fit['opponent']:
                         game_tag='|'.join(sorted([fit['club'],fit['opponent']]))
                     specs.append(dict(label=f'{name} {side} {line} {label}',lg=lg,pid=pid,stat=col,side=side,
                         threshold=line,cut=cut,club=fit['club'],game=game_tag,
-                        pos=(pos_row[0] if pos_row else ''),model_prob=fit['model_prob'],rows=fit['rows']))
+                        pos=(pos_row[0] if pos_row else ''),model_prob=fit['model_prob'],
+                        market_prob=mkt_p,rows=fit['rows']))
         if n>=20:
             by_day={d:(k>line if side=='over' else k<line) for d,_,_,k in rows}
             hits=sum(by_day.values())

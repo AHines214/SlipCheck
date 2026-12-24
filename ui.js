@@ -108,9 +108,12 @@ function renderCombo(combo){
   const oneIn=x=>x>0&&x<1?' (~1 in '+Math.max(1,Math.round(1/x)).toLocaleString()+')':'';
   const cells=[];
   const sim=combo.sim;
-  if(sim?.correlated_prob!=null)cells.push(['Correlated model ('+sim.used_legs+'/'+sim.total_legs+' legs)',pct(sim.correlated_prob)+oneIn(sim.correlated_prob)]);
+  if(sim?.correlated_prob!=null)cells.push(['Model (correlated)',pct(sim.correlated_prob)+oneIn(sim.correlated_prob)]);
+  if(sim?.market_corr_prob!=null)cells.push(['Your % (correlated)',pct(sim.market_corr_prob)+oneIn(sim.market_corr_prob)]);
+  if(sim?.blended_prob!=null)cells.push(['Model + market blend',pct(sim.blended_prob)+oneIn(sim.blended_prob)]);
+  if(sim?.combo_edge!=null)cells.push(['Combo edge',(sim.combo_edge>=0?'+':'')+(100*sim.combo_edge).toFixed(2)+'%']);
   if(combo.market_implied!=null)cells.push(['Last trade implied',pct(combo.market_implied)+oneIn(combo.market_implied)]);
-  if(combo.independent_product!=null)cells.push(['Raw 50g product ('+combo.used_legs+'/'+combo.total_legs+')',pct(combo.independent_product)+oneIn(combo.independent_product)]);
+  if(combo.independent_product!=null&&sim?.market_corr_prob==null)cells.push(['Raw 50g product ('+combo.used_legs+'/'+combo.total_legs+')',pct(combo.independent_product)+oneIn(combo.independent_product)]);
   if(sim?.corr_lift!=null&&sim.used_legs>1)cells.push(['Correlation lift',sim.corr_lift.toFixed(2)+'× · '+sim.expected_misses+' avg misses']);
   if(combo.ask_price!=null)cells.push(['Current '+combo.side.toUpperCase()+' ask','$'+combo.ask_price.toFixed(4)]);
   if(!cells.length)cells.push(['Combined metrics','Insufficient leg history']);
@@ -144,9 +147,11 @@ function renderLegs(r){
       const md=l.model;
       const items=[];
       if(md?.prob!=null)items.push(['Model ('+md.confidence+')',(100*md.prob).toFixed(1)+'%']);
+      if(l.market_prob!=null)items.push(['Your % (market)',(100*l.market_prob).toFixed(1)+'%']);
+      if(md?.edge!=null)items.push(['Edge ('+md.verdict+')',(md.edge>=0?'+':'')+(100*md.edge).toFixed(1)+'%']);
       if(l.hits!=null)items.push(['Raw 50g',(100*l.historical_rate).toFixed(1)+'% ('+l.hits+'/'+l.games+')']);
       if(md?.last10_rate!=null)items.push(['Last 10',(100*md.last10_rate).toFixed(1)+'%']);
-      if(md?.club_rate!=null)items.push([md.club+' ('+md.club_n+'g)',(100*md.club_rate).toFixed(1)+'%']);
+      if(md?.club_rate!=null&&items.length<4)items.push([md.club+' ('+md.club_n+'g)',(100*md.club_rate).toFixed(1)+'%']);
       if(!items.length)items.push(['Record',l.games+' games']);
       for(const [k,v] of items){
         const tile=el(grid,'div');el(tile,'span',k);el(tile,'strong',v)
@@ -177,7 +182,7 @@ function render(r){
     if(m.history)el(card,'p',m.history);
     if(m.player){
       const p=m.player, md=p.model;
-      const mnote=md?.prob!=null?` · Model ${(100*md.prob).toFixed(1)}% (${md.confidence}, last 10 ${(100*md.last10_rate).toFixed(1)}%, ${md.club} ${(100*md.club_rate).toFixed(1)}%${md.opp&&md.opp_mult!==1?`, vs ${md.opp} ${md.opp_mult>1?'+':''}${((md.opp_mult-1)*100).toFixed(1)}%`:''})`:'';
+      const mnote=md?.prob!=null?` · Model ${(100*md.prob).toFixed(1)}% (${md.confidence}${md.market_prob!=null?`, mkt ${(100*md.market_prob).toFixed(1)}%, edge ${md.edge>=0?'+':''}${(100*md.edge).toFixed(1)}% ${md.verdict}`:''}, last 10 ${(100*md.last10_rate).toFixed(1)}%, ${md.club} ${(100*md.club_rate).toFixed(1)}%${md.opp&&md.opp_mult!==1?`, vs ${md.opp} ${md.opp_mult>1?'+':''}${((md.opp_mult-1)*100).toFixed(1)}%`:''})`:'';
       el(card,'p',p.name+' · '+p.team+' · Mean '+p.average+' across '+p.games+' recorded games through '+p.last+mnote+'.');
       const logs=details(card,'Player game log');
       logs.ontoggle=async()=>{
