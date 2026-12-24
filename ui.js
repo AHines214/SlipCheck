@@ -99,27 +99,47 @@ function context(card,c,ticker){
   const g=details(card,'Recent games & venues');
   tabs(g,teams.map(t=>t.team),(a,i)=>table(a,['Date','vs','Score','Venue',...(c.league==='NFL'?['°F','Wind mph']:[])],teams[i].past.map(r=>[r.day,r.opponent,r.points+'–'+r.allowed,r.venue,...(c.league==='NFL'?[r.temp||'—',r.wind||'—']:[])])))
 }
-function render(r){
-  out.replaceChildren();msg.textContent=r.summary;
-  const combo=r.items?.[0]?.combo;
-  if(combo){
-    const box=el(out,'article','','combo-top');
-    el(box,'small','COMBINED SUMMARY • '+combo.side.toUpperCase());
-    const grid=el(box,'div','','cards');
-    const pct=x=>x==null?'—':(100*x).toFixed(x<0.01?2:1)+'%';
-    const cells=[];
-    if(combo.independent_product!=null)cells.push(['Naive product ('+combo.used_legs+'/'+combo.total_legs+' legs)',pct(combo.independent_product)]);
-    if(combo.market_implied!=null)cells.push(['Kalshi last trade',pct(combo.market_implied)+' ($'+combo.last_price.toFixed(4)+')']);
-    if(combo.ask_price!=null)cells.push(['Current '+combo.side.toUpperCase()+' ask','$'+combo.ask_price.toFixed(4)]);
-    if(!cells.length)cells.push(['Combined metrics','Insufficient leg history']);
-    for(const [name,value] of cells){const tile=el(grid,'div');el(tile,'span',name);el(tile,'strong',value)}
-    if(combo.overlaps?.length){
-      el(box,'small','EMPIRICAL SAME-GAME OVERLAPS','quiet');
-      table(box,['Group','Hit rate','Overlap games'],combo.overlaps.map(o=>[o.label,o.hits+'/'+o.games+' ('+(100*o.rate).toFixed(1)+'%)',o.games]))
-    }
-    const skipNote=combo.skipped?.length?' Excluded (<20 games or unsupported): '+combo.skipped.join('; ')+'.':'';
-    el(box,'p','Descriptive only — naive product assumes independence and misses same-game correlation. Not a trained win probability.'+skipNote,'quiet')
+function renderCombo(combo){
+  if(!combo)return;
+  const box=el(out,'article','','combo-top');
+  el(box,'small','COMBINED SUMMARY • '+(combo.side||'yes').toUpperCase());
+  const grid=el(box,'div','','cards');
+  const pct=x=>x==null?'—':(100*x).toFixed(x<0.01?2:1)+'%';
+  const cells=[];
+  if(combo.independent_product!=null)cells.push(['Naive product ('+combo.used_legs+'/'+combo.total_legs+' legs)',pct(combo.independent_product)]);
+  if(combo.market_implied!=null)cells.push(['Last trade implied',pct(combo.market_implied)+' ($'+combo.last_price.toFixed(4)+')']);
+  if(combo.ask_price!=null)cells.push(['Current '+combo.side.toUpperCase()+' ask','$'+combo.ask_price.toFixed(4)]);
+  if(!cells.length)cells.push(['Combined metrics','Insufficient leg history']);
+  for(const [name,value] of cells){const tile=el(grid,'div');el(tile,'span',name);el(tile,'strong',value)}
+  if(combo.overlaps?.length){
+    el(box,'small','EMPIRICAL SAME-GAME OVERLAPS','quiet');
+    table(box,['Group','Hit rate','Overlap games'],combo.overlaps.map(o=>[o.label,o.hits+'/'+o.games+' ('+(100*o.rate).toFixed(1)+'%)',o.games]))
   }
+  const skipNote=combo.skipped?.length?' Excluded (<20 games or unsupported): '+combo.skipped.join('; ')+'.':'';
+  el(box,'p','Descriptive only — naive product assumes independence and misses same-game correlation. Not a trained win probability.'+skipNote,'quiet')
+}
+function renderLegs(r){
+  out.replaceChildren();msg.textContent=r.summary;
+  renderCombo(r.combo);
+  for(const l of r.legs||[]){
+    const card=el(out,'article');
+    el(card,'small',[l.league,l.side,l.stat].filter(Boolean).join(' • ').toUpperCase());
+    el(card,'h2',l.player+' — '+l.side+' '+l.line+' '+(l.stat||''));
+    if(l.hits==null){
+      el(card,'p','Only '+l.games+' eligible appearances (minimum 20 for a rate).');
+    }else{
+      const grid=el(card,'div','','cards');
+      for(const [k,v] of [['Hit rate',(100*l.historical_rate).toFixed(1)+'%'],['Record',l.hits+' / '+l.games],[l.league==='NFL'?'Avg snaps':'Avg min',l.mean_minutes],['Avg '+(l.stat||'value'),l.mean_value??'—']]){
+        const tile=el(grid,'div');el(tile,'span',k);el(tile,'strong',v)
+      }
+      el(card,'p',l.first+' to '+l.last+(l.mean_attempts!=null?' · '+l.mean_attempts+' 3PA/game':'')+'. Historical appearances only, not a prediction.','quiet')
+    }
+  }
+}
+function render(r){
+  if(r.legs)return renderLegs(r);
+  out.replaceChildren();msg.textContent=r.summary;
+  renderCombo(r.items?.[0]?.combo);
   for(const m of r.items||[]){
     const card=el(out,'article','',m.switch?'parent':'');
     const v=m.record;
@@ -153,18 +173,52 @@ function render(r){
     if(m.rules||m.ticker){const d=details(card,'Market details & rules');el(d,'p',m.ticker);el(d,'p',m.rules)}
   }
 }
+const dayEl=$('#day'), picEl=$('#pic'), drop=$('#dropzone');
+if(dayEl&&!dayEl.value)dayEl.value=new Date().toISOString().slice(0,10);
+function isSingleUrl(text){return /^https:\/\/\S+$/.test(text.trim())}
 let serial=0;
 async function run(choice={},sample=false){
+  const text=input.value.trim();
+  if(!sample&&!text){msg.textContent='Paste a link, slip text, or screenshot first.';return}
   const id=++serial;out.replaceChildren();msg.textContent='Checking selections…';$('.go').disabled=true;
   try{
-    const r=await api(sample?'/example':'/import',sample?{}:{url:input.value,...choice});
+    let r;
+    if(sample)r=await api('/example',{});
+    else if(Object.keys(choice).length||isSingleUrl(text))r=await api('/import',{url:text,...choice});
+    else r=await api('/analyze',{text,day:dayEl?.value||new Date().toISOString().slice(0,10),confirmed:true});
     if(id===serial)render(r)
-  }catch{if(id===serial)msg.textContent='The request failed. Check your local server, then try again.'}
+  }catch{if(id===serial)msg.textContent='The request failed. Check your server, then try again.'}
+  finally{if(id===serial)$('.go').disabled=false}
+}
+async function readImage(file){
+  if(!file)return;
+  const id=++serial;out.replaceChildren();msg.textContent='Reading screenshot…';$('.go').disabled=true;
+  try{
+    const res=await fetch('/ocr',{method:'POST',headers:{'X-Local':'1'},body:file,signal:AbortSignal.timeout(25000)});
+    const data=await res.json();
+    if(id!==serial)return;
+    if(!res.ok||!data.text){msg.textContent=data.summary||'Could not read text from that image. Try PNG, JPEG, or WEBP.';return}
+    input.value=data.text;
+    input.rows=Math.min(12,Math.max(3,data.text.split('\n').length+1));
+    await run();
+  }catch{if(id===serial)msg.textContent='Screenshot read failed. Try a clearer PNG, JPEG, or WEBP.'}
   finally{if(id===serial)$('.go').disabled=false}
 }
 input.oninput=()=>{serial++;out.replaceChildren();msg.textContent='';$('.go').disabled=false};
+input.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&isSingleUrl(input.value)){e.preventDefault();run()}};
 $('form').onsubmit=e=>{e.preventDefault();run()};
-input.onpaste=e=>{const text=e.clipboardData.getData('text');if(text.includes('https://')){e.preventDefault();input.value=text.trim();run()}};
+input.onpaste=e=>{
+  const item=[...(e.clipboardData?.items||[])].find(i=>i.type.startsWith('image/'));
+  if(item){e.preventDefault();readImage(item.getAsFile());return}
+  const text=e.clipboardData.getData('text');
+  if(isSingleUrl(text)){e.preventDefault();input.value=text.trim();run()}
+};
+if(picEl)picEl.onchange=()=>{if(picEl.files[0])readImage(picEl.files[0]);picEl.value=''};
+if(drop){
+  ['dragenter','dragover'].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.add('drag')}));
+  ['dragleave','drop'].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.remove('drag')}));
+  drop.addEventListener('drop',e=>{const f=[...(e.dataTransfer?.files||[])].find(x=>x.type.startsWith('image/'));if(f)readImage(f)});
+}
 $('#sample').onclick=()=>{input.value='';run({},true)};
 api('/database').then(r=>{
   const sum=(a,key)=>a.reduce((s,v)=>s+v[key],0).toLocaleString();

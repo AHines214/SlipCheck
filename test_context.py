@@ -88,6 +88,12 @@ class Context(unittest.TestCase):
         m2=dict(ticker='KXNFLTD-26DEC24HOUPHI-HOUWMARKS4-1',yes_sub_title='Woody Marks: 1+',floor_strike=0.5)
         self.assertEqual(players.prop(self.db,m1,'yes',dt.date(2026,12,24))['player']['field'],'passtd')
         self.assertEqual(players.prop(self.db,m2,'yes',dt.date(2026,12,24))['player']['field'],'anytd')
+    def test_dfs_sides_and_combo_output(self):
+        text='C.J. Stroud higher 219.5 pass yards\nTank Bigsby less 68.5 rush + rec yards\nDalton Schultz more 23.5 receiving yards'
+        r=app.analyze(self.db,dict(day='2026-12-24',text=text,confirmed=True))
+        self.assertEqual([l['side'] for l in r['legs']],['over','under','over'])
+        self.assertEqual(r['combo']['used_legs'],3)
+        self.assertIn('independent_product',r['combo'])
     def test_roster(self):
         self.assertTrue(len(self.nfl['teams'][0]['players'])>=30)
         self.assertTrue(all(x['games']<=5 for x in self.nba['teams'][1]['players']))

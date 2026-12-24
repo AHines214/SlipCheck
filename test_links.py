@@ -39,3 +39,20 @@ class LinkChecks(unittest.TestCase):
         self.assertNotIn('ask_price',cb)
         cb_no=links.combo_summary(m,'no',legs,self.db)
         self.assertAlmostEqual(cb_no['independent_product'],0.8,places=5)
+    def test_polymarket_and_sportsbooks(self):
+        def fake_poly(url,deadline):
+            return [dict(slug='test-ev',title='Test Event',markets=[dict(slug='test-mkt',question='Will X happen?',outcomes='["Yes","No"]',outcomePrices='["0.62","0.38"]',active=True,closed=False,description='Test rules')])]
+        r=links.resolve(dict(url='https://polymarket.com/event/test-ev'),self.db,app.analyze,mock,fake_poly)
+        self.assertEqual(r['status'],'imported')
+        self.assertIn('62.0%',r['items'][0]['quote'])
+        for book,url in [
+            ('DraftKings','https://sportsbook.draftkings.com/event/123'),
+            ('FanDuel','https://sportsbook.fanduel.com/basketball/123'),
+            ('PrizePicks','https://app.prizepicks.com/entry/abc'),
+            ('Underdog','https://underdogfantasy.com/pick-em/abc'),
+            ('BetMGM','https://sports.betmgm.com/en/sports'),
+            ('Sleeper','https://sleeper.com/picks/abc'),
+        ]:
+            res=links.resolve(dict(url=url),self.db,app.analyze,mock,fake_poly)
+            self.assertEqual(res['status'],'needs_details')
+            self.assertIn(book,res['summary'])

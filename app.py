@@ -1,6 +1,6 @@
 """Single-user local NBA historical replay. Python 3.10+."""
 import history,players,features
-import csv, datetime as dt, json, math, pathlib, re, sqlite3, subprocess, sys
+import csv, datetime as dt, json, math, os, pathlib, re, sqlite3, subprocess, sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
@@ -56,14 +56,16 @@ STATS={
     'touchdown':('NFL','anytd','anytime TD'),'tds':('NFL','anytd','anytime TD'),'td':('NFL','anytd','anytime TD'),
 }
 STAT_RE='|'.join(re.escape(k) for k in sorted(STATS,key=len,reverse=True))
-LEG_RE=re.compile(rf"([\w .’'\-]+?)\s+(?:(over|under)\s+(\d{{1,3}}\.5)|(\d{{1,3}})\+)\s+({STAT_RE})",re.I)
+SIDE_MAP={'over':'over','higher':'over','more':'over','under':'under','lower':'under','less':'under'}
+LEG_RE=re.compile(rf"([\w .’'\-]+?)\s+(?:(over|under|higher|lower|more|less)\s+(\d{{1,3}}\.5)|(\d{{1,3}})\+)\s+({STAT_RE})",re.I)
 
 def parse(line):
     m=LEG_RE.fullmatch(line.strip())
-    if not m: raise ValueError('Check every leg. Example: "Desmond Bane over 2.5 made threes" or "C.J. Stroud over 219.5 pass yards".')
+    if not m: raise ValueError('Check every leg. Example: "Desmond Bane over 2.5 made threes" or "C.J. Stroud more 219.5 pass yards".')
     player,side,threshold,count,stat=m.groups()
     lg,col,label=STATS[re.sub(r'\s+',' ',stat.strip().lower())]
-    return (player.strip().casefold(),(side or 'over').lower(),float(threshold) if threshold else int(count)-.5,lg,col,label)
+    norm_side=SIDE_MAP[side.lower()] if side else 'over'
+    return (player.strip().casefold(),norm_side,float(threshold) if threshold else int(count)-.5,lg,col,label)
 
 def prior(db,name,cut):
     rows=db.execute('SELECT day,mins,attempts,made FROM games WHERE player=? AND day<? AND available<? AND mins>0 ORDER BY day DESC LIMIT 50',(name,cut,cut)).fetchall()
@@ -110,13 +112,23 @@ def analyze(db,q):
             if lg=='NBA' and col=='triples':
                 report['mean_attempts']=round(sum(r[2] for r in rows)/n,2)
         reports.append(report)
+    used=[r for r in reports if 'historical_rate' in r]
+    skipped_combo=[f"{r['player']} {r['side']} {r['line']} {r['stat']}" for r in reports if 'historical_rate' not in r]+list(skipped)
+    combo=None
+    if len(reports)>1 or used:
+        combo=dict(side='yes',total_legs=len(reports)+len(skipped),used_legs=len(used),skipped=skipped_combo,allowed_misses=0,overlaps=[])
+        if used:
+            combo['independent_product']=round(math.prod(r['historical_rate'] for r in used),6)
+        if joint is not None and not skipped and len(reports)>1:
+            combo['overlaps'].append(dict(label=f"{reports[0]['player']} ({len(reports)} legs)",legs=len(reports),
+                hits=sum(joint.values()),games=len(joint),rate=round(sum(joint.values())/len(joint),4) if joint else 0))
     if skipped:
         return dict(status='needs_details',
             summary='Showing supported legs only. Unsupported/unrecognized lines skipped: '+' | '.join(skipped),
-            legs=reports,skipped=skipped,all_hit_rate=None)
+            legs=reports,skipped=skipped,combo=combo,all_hit_rate=None)
     return dict(status='historical_only' if all('hits' in r for r in reports) else 'insufficient_data',
         summary='Past hit rates only. No trained prediction. Minimum 20 eligible appearances. Joint rate available only for one player in one game.',
-        legs=reports,all_hit_rate=round(sum(joint.values())/len(joint),4) if joint else (0 if joint is not None and len(joint)==0 else None))
+        legs=reports,combo=combo,all_hit_rate=round(sum(joint.values())/len(joint),4) if joint else (0 if joint is not None and len(joint)==0 else None))
 
 def replay(db):
     scores=[]
@@ -131,15 +143,15 @@ def replay(db):
         log_loss=sum(x for _,x in scores)/len(scores) if scores else None)
 
 def clean_ocr(text):
-    """Pair sportsbook 'Player\\nOver X.5 Stat' lines while preserving unrecognized legs."""
-    prop_re=re.compile(r'^(?:(?:over|under)\s+\d{1,3}(?:\.\d+)?|\d{1,3}\+)\s+[a-z].*$',re.I)
+    """Pair sportsbook 'Player\\nOver/Higher/More X.5 Stat' lines while preserving unrecognized legs."""
+    prop_re=re.compile(r'^(?:(?:over|under|higher|lower|more|less)\s+\d{1,3}(?:\.\d+)?|\d{1,3}\+)\s+[a-z].*$',re.I)
     name_re=re.compile(r"^(?:[A-Z][\w.’'\-]*(?:\s+[A-Z][\w.’'\-]*){1,3}|[A-Z]{2,}[a-z][\w.’'\-]*)$")
     out=[]; pending=None
     for raw in text.splitlines():
         s=raw.strip().strip('.,;:')
         if not s: continue
-        if re.search(r'\b(picks?|vs\.?|@|\$\d+)\b',s,re.I): continue
-        s_prop=re.sub(r'^[^\w]+|(?:^[a-z]{1,2}\s+(?=(?:over|under)\b))','',s,flags=re.I).strip()
+        if re.search(r'\b(picks?|vs\.?|@|\$\d+|power play|flex play|entry|to win|payout)\b',s,re.I): continue
+        s_prop=re.sub(r'^[^\w]+|(?:^[a-z]{1,2}\s+(?=(?:over|under|higher|lower|more|less)\b))','',s,flags=re.I).strip()
         if pending and prop_re.match(s_prop):
             out.append(pending+' '+s_prop)
             pending=None
@@ -153,7 +165,10 @@ def clean_ocr(text):
     return '\n'.join(out) if out else text.strip()
 
 def ocr(data):
-    if not data.startswith((b'\x89PNG\r\n\x1a\n',b'\xff\xd8\xff')): raise ValueError('Use PNG or JPEG.')
+    is_png=data.startswith(b'\x89PNG\r\n\x1a\n')
+    is_jpg=data.startswith(b'\xff\xd8\xff')
+    is_webp=len(data)>12 and data[:4]==b'RIFF' and data[8:12]==b'WEBP'
+    if not (is_png or is_jpg or is_webp): raise ValueError('Use PNG, JPEG, or WEBP.')
     raw=subprocess.run(['tesseract','stdin','stdout','--psm','3'],input=data,capture_output=True,timeout=15,check=True).stdout.decode()
     return clean_ocr(raw)
 
@@ -166,9 +181,17 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data if isinstance(data,bytes) else json.dumps(data).encode())
     def valid(self):
-        host=self.headers.get('Host')
-        return host in (HOST,'localhost:8768') and self.headers.get('Origin','http://'+str(host))=='http://'+str(host)
+        host=self.headers.get('Host','')
+        origin=self.headers.get('Origin')
+        allowed_hosts={HOST,f'127.0.0.1:{PORT}',f'localhost:{PORT}'}
+        if PUBLIC_HOST: allowed_hosts.add(PUBLIC_HOST)
+        if host not in allowed_hosts: return False
+        if origin is None: return True
+        allowed_origins={f'http://{host}',f'https://{host}'}
+        if PUBLIC_ORIGIN: allowed_origins.add(PUBLIC_ORIGIN)
+        return origin in allowed_origins
     def do_GET(self):
+        if self.path=='/health': return self.send(b'ok','text/plain')
         if self.valid() and self.path=='/database':
             return self.send(COVERAGE)
         if self.valid() and self.path in ('/screen.json','/style.css','/ui.js'):
@@ -179,14 +202,18 @@ class Handler(BaseHTTPRequestHandler):
                 if self.path=='/coverage': return self.send(history.coverage(db))
                 return self.send([dict(zip(history.FIELDS,r)) for r in db.execute('SELECT * FROM results ORDER BY day DESC')])
         if self.valid() and self.path=='/': return self.send((ROOT/'index.html').read_bytes(),'text/html')
-        if self.valid() and self.path=='/manual': return self.send((ROOT/'manual.html').read_bytes(),'text/html')
+        if self.valid() and self.path=='/manual':
+            self.send_response(302)
+            self.send_header('Location','/')
+            self.end_headers()
+            return
         if self.valid() and self.path=='/favicon.ico': return self.send(b'',code=204)
         self.send_error(404)
     def do_POST(self):
         if not self.valid() or self.headers.get('X-Local')!='1': return self.send_error(403)
         try:
             size=int(self.headers.get('Content-Length','0'))
-            if not 0<size<=6000000: raise ValueError()
+            if not 0<size<=12000000: raise ValueError()
             body=self.rfile.read(size)
             if self.path=='/ocr': return self.send(dict(text=ocr(body)))
             if self.path in ('/context','/log','/forecast','/example'):
@@ -221,7 +248,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(analyze(db,q))
             self.send_error(404)
         except (ValueError,OSError,subprocess.SubprocessError):
-            self.send(dict(summary='Check input. OCR requires Tesseract and a PNG/JPEG up to 6 MB.'),code=400)
+            self.send(dict(summary='Check input. OCR requires Tesseract and a PNG/JPEG/WEBP up to 12 MB.'),code=400)
 
 if __name__=='__main__':
     players.bootstrap()
@@ -246,6 +273,10 @@ if __name__=='__main__':
     elif '--replay' in sys.argv: print(replay(DB))
     else:
         DB.close()
-        HOST='127.0.0.1:8768'; ORIGIN='http://'+HOST
+        BIND_HOST=os.environ.get('BIND_HOST','127.0.0.1')
+        PORT=int(os.environ.get('PORT','8768'))
+        PUBLIC_ORIGIN=os.environ.get('PUBLIC_ORIGIN','').rstrip('/')
+        PUBLIC_HOST=urlparse(PUBLIC_ORIGIN).netloc if PUBLIC_ORIGIN else ''
+        HOST=f'{BIND_HOST}:{PORT}'; ORIGIN=PUBLIC_ORIGIN or f'http://{HOST}'
         print(ORIGIN,'Synthetic demo' if demo else 'Local database',flush=True)
-        ThreadingHTTPServer(('127.0.0.1',8768),Handler).serve_forever()
+        ThreadingHTTPServer((BIND_HOST,PORT),Handler).serve_forever()

@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: slipcheck
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: BIND_HOST
+        value: 0.0.0.0
+      - key: PORT
+        value: 8768
+      # Set PUBLIC_ORIGIN to your deployed URL (e.g. https://slipcheck.onrender.com)
+      # in the Render dashboard once created.

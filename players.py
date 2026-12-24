@@ -220,8 +220,8 @@ def prop(db,m,side,today=None):
 
 def update_availability(db,lg):
     sport='basketball/nba' if lg=='NBA' else 'football/nfl'
-    with urllib.request.urlopen('https://site.api.espn.com/apis/site/v2/sports/'+sport+'/injuries',timeout=15) as f:
-        data=json.loads(f.read(8000000))
+    with urllib.request.urlopen('https://site.api.espn.com/apis/site/v2/sports/'+sport+'/injuries',timeout=20) as f:
+        data=json.loads(f.read(25000000))
     day=dt.datetime.fromisoformat(data['timestamp'].replace('Z','+00:00')).date().isoformat()
     mapping=json.loads((ROOT/'teams.json').read_text())[lg]
     groups=[]

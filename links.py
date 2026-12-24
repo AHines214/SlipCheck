@@ -1,4 +1,4 @@
-"""Public Kalshi market lookup. Never request the pasted URL itself."""
+"""Public Kalshi & Polymarket market lookup. Never request pasted URLs directly."""
 import datetime as dt
 import history,features,players
 import http.client
@@ -48,19 +48,81 @@ def parse_link(raw):
     if sides and (len(sides)!=1 or sides[0].lower() not in ('yes','no')): raise ValueError('Unclear selection side.')
     return base,ticker,sides[0].lower() if sides else ''
 
-def request(path,deadline):
+SLUG=re.compile(r'[a-z0-9][a-z0-9-]{1,180}')
+KNOWN_BOOKS={
+    'draftkings.com':'DraftKings','dkng.co':'DraftKings',
+    'fanduel.com':'FanDuel','fd.app':'FanDuel',
+    'prizepicks.com':'PrizePicks','prizepicks.onelink.me':'PrizePicks',
+    'underdogfantasy.com':'Underdog','ud.app':'Underdog',
+    'betmgm.com':'BetMGM','caesars.com':'Caesars',
+    'espnbet.com':'ESPN BET','sleeper.com':'Sleeper','sleeper.app':'Sleeper',
+}
+
+def book_name(host):
+    h=host.lower().removeprefix('www.').removeprefix('sportsbook.').removeprefix('app.')
+    for domain,name in KNOWN_BOOKS.items():
+        if h==domain or h.endswith('.'+domain): return name
+    return None
+
+def parse_polymarket(u):
+    p=[seg for seg in unquote(u.path).strip('/').split('/') if seg]
+    if len(p)>=2 and p[0] in ('event','events') and SLUG.fullmatch(p[1].lower()):
+        return ('event',p[1].lower(),p[2].lower() if len(p)>=3 and SLUG.fullmatch(p[2].lower()) else '')
+    if len(p)>=2 and p[0] in ('market','markets') and SLUG.fullmatch(p[1].lower()):
+        return ('market',p[1].lower(),'')
+    raise ValueError('Unrecognized Polymarket link. Copy the full /event/... or /market/... URL.')
+
+def request_url(url,deadline):
     left=deadline-time.monotonic()
     if left<=0: raise TimeoutError()
     class NoRedirect(urllib.request.HTTPRedirectHandler):
         def redirect_request(self,*args): return None
     try:
-        with urllib.request.build_opener(NoRedirect()).open('https://external-api.kalshi.com/trade-api/v2/'+path,timeout=min(9,left)) as res:
+        with urllib.request.build_opener(NoRedirect()).open(url,timeout=min(9,left)) as res:
             payload=res.read(4000001)
             if len(payload)>4000000:raise OSError()
             return json.loads(payload)
     except urllib.error.HTTPError as err:
         if err.code==404:return None
         raise
+
+def request(path,deadline):
+    return request_url('https://external-api.kalshi.com/trade-api/v2/'+path,deadline)
+
+def resolve_polymarket(u,deadline,fetch_url=request_url):
+    kind,slug,sub=parse_polymarket(u)
+    if kind=='event':
+        data=fetch_url('https://gamma-api.polymarket.com/events?slug='+slug,deadline)
+        ev=data[0] if isinstance(data,list) and data else None
+        if not ev: raise ValueError('No public Polymarket event found for that link.')
+        title=ev.get('title',slug)
+        markets=ev.get('markets') or []
+        if sub:
+            picked=[m for m in markets if m.get('slug','').lower()==sub]
+            if picked: markets=picked
+    else:
+        data=fetch_url('https://gamma-api.polymarket.com/markets?slug='+slug,deadline)
+        if not (isinstance(data,list) and data): raise ValueError('No public Polymarket market found for that link.')
+        title=data[0].get('question',slug)
+        markets=data
+    cards=[]
+    for m in markets[:30]:
+        try: outs=json.loads(m['outcomes']) if isinstance(m.get('outcomes'),str) else (m.get('outcomes') or [])
+        except (TypeError,json.JSONDecodeError): outs=[]
+        try: prices=json.loads(m['outcomePrices']) if isinstance(m.get('outcomePrices'),str) else (m.get('outcomePrices') or [])
+        except (TypeError,json.JSONDecodeError): prices=[]
+        pairs=[]
+        for o,pr in zip(outs,prices):
+            try: pairs.append(f'{o} {100*float(pr):.1f}% (${float(pr):.3f})')
+            except (TypeError,ValueError): pairs.append(str(o))
+        state='closed' if m.get('closed') else ('active' if m.get('active') else '')
+        quote='Market implied • '+' / '.join(pairs) if pairs else ''
+        cards.append(dict(ticker=m.get('slug') or slug,label=m.get('question') or title,side='',status=state,
+            quote=quote,history='Public Polymarket price only. No local player history matched for this market.',
+            rules=(m.get('description') or '')[:800],choose=False))
+    return dict(status='imported',title=title,
+        summary=f'Polymarket • {len(cards)} public market{"s" if len(cards)!=1 else ""}. Market-implied prices only — no trained probability.',
+        items=cards)
 
 def describe(m,side,db,analyze,choose=False):
     ticker=identifier(m['ticker'])
@@ -153,10 +215,21 @@ def combo_summary(m,side,leg_cards,db):
             add_overlap(f'{team} stack ({len(entries)} legs)',entries)
     return out
 
-def resolve(q,db,analyze,fetch=request):
+def resolve(q,db,analyze,fetch=request,fetch_url=request_url):
     deadline=time.monotonic()+24
     try:
-        base,ticker,side=parse_link(q.get('url'))
+        raw=q.get('url')
+        if not isinstance(raw,str) or len(raw)>4096: raise ValueError('Paste one public link.')
+        urls=re.findall(r'https://[^\s<>"]+',raw)
+        if len(urls)!=1: raise ValueError('Paste one public HTTPS link.')
+        u=unwrap_safelink(urls[0].rstrip('.,)'))
+        host=u.netloc.lower()
+        if host in ('polymarket.com','www.polymarket.com'):
+            return resolve_polymarket(u,deadline,fetch_url)
+        bname=book_name(host)
+        if bname:
+            raise ValueError(f'{bname} does not provide a public API for shared slip links. Copy-paste the slip text or press Ctrl+V / drop a screenshot right above — Over/Under, Higher/Lower, and More/Less all work on this page.')
+        base,ticker,side=parse_link(raw)
         def get_market(key):
             data=fetch('markets/'+identifier(key),deadline)
             if data is None:return None
