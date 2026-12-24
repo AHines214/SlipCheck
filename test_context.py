@@ -113,6 +113,12 @@ class Context(unittest.TestCase):
         self.assertEqual(r['legs'][0]['line'],1.5)
         self.assertEqual(r['legs'][4]['line'],49.5)
         self.assertEqual(r['combo']['used_legs'],7)
+    def test_multiline_and_bullets_and_pra(self):
+        text='1. C.J. Stroud\nOver 219.5 Pass Yds -110\n• Woody Marks (HOU)\nMore 0.5 Anytime TD\nNikola Jokic O 45.5 PRA @ 1.91\nPayout: $100'
+        r=app.analyze(self.db,dict(day='2026-12-24',text=text,confirmed=True))
+        self.assertEqual(len(r['legs']),3)
+        self.assertEqual([l['stat'] for l in r['legs']],['pass yards','anytime TD','pts+reb+ast'])
+        self.assertNotIn('Desmond Bane',app.analyze(self.db,dict(day='2026-12-24',text='garbage line',confirmed=True))['summary'])
     def test_roster(self):
         self.assertTrue(len(self.nfl['teams'][0]['players'])>=30)
         self.assertTrue(all(x['games']<=5 for x in self.nba['teams'][1]['players']))

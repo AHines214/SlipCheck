@@ -27,10 +27,21 @@ def ingest(db,path):
 
 STATS={
     'made threes':('NBA','triples','made threes'),'threes':('NBA','triples','made threes'),
-    '3pm':('NBA','triples','made threes'),'three-pointers made':('NBA','triples','made threes'),
-    'points':('NBA','pts','points'),'pts':('NBA','pts','points'),
+    'threes made':('NBA','triples','made threes'),'3pm':('NBA','triples','made threes'),
+    '3pt':('NBA','triples','made threes'),'3-pt':('NBA','triples','made threes'),
+    '3-pointers':('NBA','triples','made threes'),'3-pointers made':('NBA','triples','made threes'),
+    'three-pointers':('NBA','triples','made threes'),'three-pointers made':('NBA','triples','made threes'),
+    'points':('NBA','pts','points'),'pts':('NBA','pts','points'),'point':('NBA','pts','points'),
     'rebounds':('NBA','reb','rebounds'),'reb':('NBA','reb','rebounds'),'rebs':('NBA','reb','rebounds'),
     'assists':('NBA','ast','assists'),'ast':('NBA','ast','assists'),'asts':('NBA','ast','assists'),
+    'pts + reb + ast':('NBA','pra','pts+reb+ast'),'pts+reb+ast':('NBA','pra','pts+reb+ast'),
+    'pra':('NBA','pra','pts+reb+ast'),'points + rebounds + assists':('NBA','pra','pts+reb+ast'),
+    'pts + reb':('NBA','pr','pts+reb'),'pts+reb':('NBA','pr','pts+reb'),'pr':('NBA','pr','pts+reb'),
+    'pts + ast':('NBA','pa','pts+ast'),'pts+ast':('NBA','pa','pts+ast'),'pa':('NBA','pa','pts+ast'),
+    'reb + ast':('NBA','ra','reb+ast'),'reb+ast':('NBA','ra','reb+ast'),'ra':('NBA','ra','reb+ast'),
+    'pass yd':('NFL','passyd','pass yards'),'passing yd':('NFL','passyd','pass yards'),
+    'rush yd':('NFL','rushyd','rush yards'),'rushing yd':('NFL','rushyd','rush yards'),
+    'receiving yd':('NFL','recyd','receiving yards'),'rec yd':('NFL','recyd','receiving yards'),
     'pass yards':('NFL','passyd','pass yards'),'passing yards':('NFL','passyd','pass yards'),
     'pass yds':('NFL','passyd','pass yards'),'passing yds':('NFL','passyd','pass yards'),
     'rush yards':('NFL','rushyd','rush yards'),'rushing yards':('NFL','rushyd','rush yards'),
@@ -39,30 +50,59 @@ STATS={
     'receiving yds':('NFL','recyd','receiving yds'),'rec yds':('NFL','recyd','receiving yards'),
     'rush + rec yards':('NFL','rushrec','rush + rec yards'),'rush+rec yards':('NFL','rushrec','rush + rec yards'),
     'rush & rec yards':('NFL','rushrec','rush + rec yards'),'rush + rec yds':('NFL','rushrec','rush + rec yards'),
+    'rush+rec yds':('NFL','rushrec','rush + rec yards'),'rush + rec':('NFL','rushrec','rush + rec yards'),
+    'rush+rec':('NFL','rushrec','rush + rec yards'),'scrimmage yds':('NFL','rushrec','rush + rec yards'),
     'rushing + receiving yards':('NFL','rushrec','rush + rec yards'),'scrimmage yards':('NFL','rushrec','rush + rec yards'),
     'receptions':('NFL','catches','receptions'),'catches':('NFL','catches','receptions'),'rec':('NFL','catches','receptions'),
     'pass attempts':('NFL','att','pass attempts'),'passing attempts':('NFL','att','pass attempts'),'pass att':('NFL','att','pass attempts'),
     'rush attempts':('NFL','rush','rush attempts'),'rushing attempts':('NFL','rush','rush attempts'),
     'rush att':('NFL','rush','rush attempts'),'carries':('NFL','rush','rush attempts'),
     'targets':('NFL','targets','targets'),'tgt':('NFL','targets','targets'),
-    'pass tds':('NFL','passtd','pass TDs'),'passing tds':('NFL','passtd','pass TDs'),
+    'pass tds':('NFL','passtd','pass TDs'),'pass td':('NFL','passtd','pass TDs'),
+    'passing tds':('NFL','passtd','pass TDs'),'passing td':('NFL','passtd','pass TDs'),
     'pass touchdowns':('NFL','passtd','pass TDs'),'passing touchdowns':('NFL','passtd','pass TDs'),
-    'rush tds':('NFL','rushtd','rush TDs'),'rushing tds':('NFL','rushtd','rush TDs'),
+    'rush tds':('NFL','rushtd','rush TDs'),'rush td':('NFL','rushtd','rush TDs'),
+    'rushing tds':('NFL','rushtd','rush TDs'),'rushing td':('NFL','rushtd','rush TDs'),
     'rush touchdowns':('NFL','rushtd','rush TDs'),'rushing touchdowns':('NFL','rushtd','rush TDs'),
-    'receiving tds':('NFL','rectd','receiving TDs'),'rec tds':('NFL','rectd','receiving TDs'),
+    'receiving tds':('NFL','rectd','receiving TDs'),'receiving td':('NFL','rectd','receiving TDs'),
+    'rec tds':('NFL','rectd','receiving TDs'),'rec td':('NFL','rectd','receiving TDs'),
     'receiving touchdowns':('NFL','rectd','receiving TDs'),'rec touchdowns':('NFL','rectd','receiving TDs'),
     'anytime td':('NFL','anytd','anytime TD'),'anytime tds':('NFL','anytd','anytime TD'),
     'anytime touchdown':('NFL','anytd','anytime TD'),'touchdowns':('NFL','anytd','anytime TD'),
     'touchdown':('NFL','anytd','anytime TD'),'tds':('NFL','anytd','anytime TD'),'td':('NFL','anytd','anytime TD'),
 }
 STAT_RE='|'.join(re.escape(k) for k in sorted(STATS,key=len,reverse=True))
-SIDE_MAP={'over':'over','higher':'over','more':'over','under':'under','lower':'under','less':'under'}
-LEG_RE=re.compile(rf"^(?:(yes|no)\s*[·•:\-]\s*)?([\w .’'\-]+?):?\s+(?:(over|under|higher|lower|more|less)\s+(\d{{1,3}}\.5)|(\d{{1,3}})\+)\s+({STAT_RE})(?:\s+(?:\d+(?:\.\d+)?%|[+-]\d{{3,4}}|\$\d+(?:\.\d+)?))?$",re.I)
+SIDE_MAP={'over':'over','higher':'over','more':'over','o':'over','under':'under','lower':'under','less':'under','u':'under'}
+LEG_RE=re.compile(rf"^(?:(yes|no)\s*[·•:\-]\s*)?([\w .’'\-]+?)(?:\s*\([A-Z]{{2,4}}\))?\s*[:·•\-]?\s+(?:(over|under|higher|lower|more|less|o|u)\s+(\d{{1,3}}\.5)|(\d{{1,3}})\+)\s+({STAT_RE})(?:\s+(?:full\s+game|game|\d+(?:\.\d+)?%|[+-]\d{{3,4}}|@\s*\d+\.\d+|\$\d+(?:\.\d+)?))*$",re.I)
 MATCHUP_RE=re.compile(r'^[A-Za-z0-9.\s]+?\s+(?:vs\.?|@|at)\s+[A-Za-z0-9.\s]+$',re.I)
+NOISE_RE=re.compile(r'^(?:\d+(?:\.\d+)?%|[+-]\d{3,4}|\$\d+(?:\.\d+)?|[\W_]+|\d+\s+picks?|power\s+play|flex\s+play|payout.*|to\s+win.*|entry.*)$',re.I)
+
+def normalize_lines(raw):
+    """Pair multi-line sportsbook pastes and strip bullets/odds noise while preserving unknown lines."""
+    pre=[]
+    for s in raw.splitlines():
+        s=re.sub(r'^(?:[\u2022•\-\*]+\s*|\d+[.)]\s+|pick:\s*)','',s.strip(),flags=re.I)
+        if not s: continue
+        if MATCHUP_RE.fullmatch(s) and not re.search(r'\d',s): continue
+        if NOISE_RE.fullmatch(s): continue
+        pre.append(s)
+    prop_start=re.compile(r'^(?:(?:over|under|higher|lower|more|less|o|u)\s+\d{1,3}(?:\.\d+)?|\d{1,3}\+)\s+[a-z]',re.I)
+    name_only=re.compile(r"^(?:[A-Z][\w.’'\-]*(?:\s+[A-Z][\w.’'\-]*){1,3}(?:\s*\([A-Z]{2,4}\))?|[A-Z]{2,}[a-z][\w.’'\-]*):?$")
+    out=[]; i=0
+    while i<len(pre):
+        cur=pre[i]
+        if i+1<len(pre) and name_only.fullmatch(cur) and prop_start.match(pre[i+1]):
+            out.append(cur.rstrip(':')+' '+pre[i+1])
+            i+=2
+        else:
+            out.append(cur)
+            i+=1
+    return out
 
 def parse(line):
-    m=LEG_RE.fullmatch(line.strip())
-    if not m: raise ValueError('Check every leg. Example: "Desmond Bane over 2.5 made threes" or "C.J. Stroud: 200+ passing yards 62%".')
+    s=re.sub(r'\s+',' ',line.strip())
+    m=LEG_RE.fullmatch(s)
+    if not m: raise ValueError('Could not recognize that line. Try "Player over 219.5 pass yards", "Player: 200+ passing yards", or "Player more 2.5 threes".')
     prefix,player,side,threshold,count,stat=m.groups()
     lg,col,label=STATS[re.sub(r'\s+',' ',stat.strip().lower())]
     norm_side=SIDE_MAP[side.lower()] if side else 'over'
@@ -85,16 +125,15 @@ def analyze(db,q):
         raw=q['text'].strip()
         if urlparse(raw).scheme: raise ValueError('Link alone unverified. Import a screenshot or enter all legs.')
         cut=date(str(q.get('day',''))).isoformat()
-        lines=[s for s in raw.splitlines() if s.strip()]
+        lines=normalize_lines(raw)
         if not 1<=len(lines)<=30: raise ValueError('Enter 1 to 30 selections.')
         if q.get('confirmed') is not True: raise ValueError('Confirm all selections, game date and rules first.')
         legs=[]; skipped=[]
         for s in lines:
-            if MATCHUP_RE.fullmatch(s.strip()) and not re.search(r'\d',s): continue
             try: legs.append(parse(s))
             except ValueError: skipped.append(s.strip())
         if not legs:
-            raise ValueError('No supported legs found. Unrecognized: '+', '.join(skipped)+'. Example: "C.J. Stroud over 219.5 pass yards" or "Desmond Bane over 2.5 made threes".')
+            raise ValueError('No supported legs found. Unrecognized: '+', '.join(skipped)+'. Supported formats: "Player over 219.5 pass yards", "Player: 200+ passing yards", or "Player more 2.5 threes".')
     except ValueError as e: return dict(status='needs_details',summary=str(e))
     reports=[]; joint=None
     for name,side,line,lg,col,label in legs:

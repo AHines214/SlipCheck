@@ -219,7 +219,6 @@ if(drop){
   ['dragleave','drop'].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.remove('drag')}));
   drop.addEventListener('drop',e=>{const f=[...(e.dataTransfer?.files||[])].find(x=>x.type.startsWith('image/'));if(f)readImage(f)});
 }
-$('#sample').onclick=()=>{input.value='';run({},true)};
 api('/database').then(r=>{
   const sum=(a,key)=>a.reduce((s,v)=>s+v[key],0).toLocaleString();
   $('#totals').textContent=sum(r.games,'games')+' games · '+sum(r.boxes,'lines')+' player records';

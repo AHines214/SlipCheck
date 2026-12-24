@@ -125,6 +125,10 @@ def migrate(db):
             if col not in cols:db.execute(f'ALTER TABLE box ADD COLUMN {col} INT')
 
 STAT_SQL={'pts':'pts','reb':'reb','ast':'ast','triples':'triples',
+          'pra':'CASE WHEN pts IS NOT NULL AND reb IS NOT NULL AND ast IS NOT NULL THEN pts+reb+ast END',
+          'pr':'CASE WHEN pts IS NOT NULL AND reb IS NOT NULL THEN pts+reb END',
+          'pa':'CASE WHEN pts IS NOT NULL AND ast IS NOT NULL THEN pts+ast END',
+          'ra':'CASE WHEN reb IS NOT NULL AND ast IS NOT NULL THEN reb+ast END',
           'passyd':'passyd','rushyd':'rushyd','recyd':'recyd','catches':'catches',
           'att':'att','rush':'rush','targets':'targets',
           'rushrec':'CASE WHEN rushyd IS NOT NULL AND recyd IS NOT NULL THEN rushyd+recyd END',
