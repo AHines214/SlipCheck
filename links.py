@@ -118,7 +118,7 @@ def resolve_polymarket(u,deadline,fetch_url=request_url):
         state='closed' if m.get('closed') else ('active' if m.get('active') else '')
         quote='Market implied • '+' / '.join(pairs) if pairs else ''
         cards.append(dict(ticker=m.get('slug') or slug,label=m.get('question') or title,side='',status=state,
-            quote=quote,history='Public Polymarket price only. No local player history matched for this market.',
+            quote=quote,history='Public Polymarket price only. No player history matched for this market.',
             rules=(m.get('description') or '')[:800],choose=False))
     return dict(status='imported',title=title,
         summary=f'Polymarket • {len(cards)} public market{"s" if len(cards)!=1 else ""}. Market-implied prices only — no trained probability.',
@@ -218,7 +218,7 @@ def combo_summary(m,side,leg_cards,db):
         lbl=c.get('label') or c.get('ticker','leg')
         mp=(p.get('model') or {}).get('prob') if p else None
         if not p:
-            out['iffy'].append(dict(label=lbl,rate=None,detail='No local history'))
+            out['iffy'].append(dict(label=lbl,rate=None,detail='No history found'))
         elif mp is not None and mp<0.5:
             out['iffy'].append(dict(label=lbl,rate=round(mp,4),detail=f"Model {100*mp:.1f}% · raw {100*p['rate']:.1f}%"))
         elif p.get('games',0)<20 or p.get('rate') is None:
