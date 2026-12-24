@@ -202,6 +202,7 @@ def analyze(db,q):
                 report['mean_attempts']=round(sum(r[2] for r in rows)/n,2)
         reports.append(report)
     used=[r for r in reports if 'historical_rate' in r]
+    low_sample=[f"{r['player']} {r['side']} {r['line']} {r['stat']} ({r['games']}g)" for r in reports if 'historical_rate' not in r]
     skipped_combo=[f"{r['player']} {r['side']} {r['line']} {r['stat']}" for r in reports if 'historical_rate' not in r]+list(skipped)
     combo=None
     if len(reports)>1 or used or specs:
@@ -217,9 +218,9 @@ def analyze(db,q):
             elif r['historical_rate']<0.5:
                 iffy.append(dict(label=lbl,rate=r['historical_rate'],detail=f"{r['hits']}/{r['games']} ({100*r['historical_rate']:.1f}%)"+(f" · model {100*mp:.1f}%" if mp is not None else '')))
         for s in skipped:
-            iffy.append(dict(label=s,rate=None,detail='Unsupported/unrecognized'))
+            iffy.append(dict(label=s,rate=None,detail='Unsupported stat'))
         iffy.sort(key=lambda x:(x['rate'] is None,x['rate'] if x['rate'] is not None else 1))
-        combo=dict(side='yes',total_legs=len(reports)+len(skipped),used_legs=len(used),skipped=skipped_combo,allowed_misses=0,overlaps=[],iffy=iffy)
+        combo=dict(side='yes',total_legs=len(reports)+len(skipped),used_legs=len(used),skipped=skipped_combo,low_sample=low_sample,unsupported=list(skipped),allowed_misses=0,overlaps=[],iffy=iffy)
         if specs:
             sim=model.simulate_combo(db,specs,side='yes',allowed_misses=0,n_sims=6000)
             if sim: combo['sim']=sim

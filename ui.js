@@ -139,8 +139,11 @@ function renderCombo(combo){
     el(box,'small','EMPIRICAL SAME-GAME OVERLAPS','quiet');
     table(box,['Group','Hit rate','Overlap games'],combo.overlaps.map(o=>[o.label,o.hits+'/'+o.games+' ('+(100*o.rate).toFixed(1)+'%)',o.games]))
   }
-  const skipNote=combo.skipped?.length?' Raw product excludes (<20g or unsupported): '+combo.skipped.join('; ')+'.':'';
-  el(box,'p','Correlated model uses recency/current-team weighting, shrunk opponent defense, NegBin/hurdle marginals, and empirical Spearman + domain-prior copula. Not guaranteed odds or betting advice.'+skipNote,'quiet')
+  const notes=[];
+  if(combo.low_sample?.length)notes.push('Low sample (<20g): '+combo.low_sample.join('; '));
+  if(combo.unsupported?.length)notes.push('Unsupported stat (not in weekly box scores): '+combo.unsupported.join('; '));
+  if(!combo.low_sample&&!combo.unsupported&&combo.skipped?.length)notes.push('Excluded from raw product: '+combo.skipped.join('; '));
+  if(notes.length)el(box,'p',notes.join(' · ')+'.','quiet');
 }
 function renderLegs(r){
   out.replaceChildren();msg.textContent=r.summary;
