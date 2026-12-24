@@ -27,7 +27,7 @@ def load_params(lg):
     return params
 
 COUNT_STATS = {'triples', 'passtd', 'rushtd', 'rectd', 'anytd', 'catches', 'rush', 'att', 'targets'}
-YARD_STATS = {'passyd', 'rushyd', 'recyd', 'rushrec', 'pts', 'reb', 'ast', 'pra', 'pr', 'pa', 'ra'}
+YARD_STATS = {'passyd', 'rushyd', 'recyd', 'rushrec', 'longrush', 'longrec', 'pts', 'reb', 'ast', 'pra', 'pr', 'pa', 'ra'}
 
 
 # ---------- Math helpers (pure stdlib) ----------

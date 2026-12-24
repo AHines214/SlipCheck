@@ -71,12 +71,18 @@ class Context(unittest.TestCase):
         self.assertEqual(r['legs'][0]['stat'],'points')
         self.assertEqual(r['legs'][0]['games'],50)
     def test_partial_skip_unsupported_legs(self):
-        text='C.J. Stroud over 219.5 pass yards\nAJDillon under 7.5 longest rush'
+        text='C.J. Stroud over 219.5 pass yards\nAJ Dillon under 7.5 fake stat'
         r=app.analyze(self.db,dict(day='2026-12-24',text=text,confirmed=True))
         self.assertEqual(r['status'],'needs_details')
         self.assertEqual(len(r['legs']),1)
-        self.assertEqual(r['skipped'],['AJDillon under 7.5 longest rush'])
+        self.assertEqual(r['skipped'],['AJ Dillon under 7.5 fake stat'])
         self.assertIsNone(r['all_hit_rate'])
+    def test_longest_rush_and_rec(self):
+        r=app.analyze(self.db,dict(day='2026-12-24',text='AJDillon under 7.5 longest rush',confirmed=True))
+        self.assertEqual(len(r['legs']),1)
+        self.assertEqual(r['legs'][0]['player'],'AJ Dillon')
+        self.assertEqual(r['legs'][0]['stat'],'longest rush')
+        self.assertGreaterEqual(r['legs'][0]['games'],20)
     def test_nfl_tds(self):
         r=app.analyze(self.db,dict(day='2026-12-24',text='C.J. Stroud over 1.5 pass TDs\nWoody Marks over 0.5 anytime TD',confirmed=True))
         self.assertEqual(len(r['legs']),2)

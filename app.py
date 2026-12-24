@@ -70,6 +70,11 @@ STATS={
     'anytime td':('NFL','anytd','anytime TD'),'anytime tds':('NFL','anytd','anytime TD'),
     'anytime touchdown':('NFL','anytd','anytime TD'),'touchdowns':('NFL','anytd','anytime TD'),
     'touchdown':('NFL','anytd','anytime TD'),'tds':('NFL','anytd','anytime TD'),'td':('NFL','anytd','anytime TD'),
+    'longest rush':('NFL','longrush','longest rush'),'long rush':('NFL','longrush','longest rush'),
+    'longest rushing':('NFL','longrush','longest rush'),'longest carry':('NFL','longrush','longest rush'),
+    'longest reception':('NFL','longrec','longest reception'),'long reception':('NFL','longrec','longest reception'),
+    'longest rec':('NFL','longrec','longest reception'),'long rec':('NFL','longrec','longest reception'),
+    'longest catch':('NFL','longrec','longest reception'),
 }
 STAT_RE='|'.join(re.escape(k) for k in sorted(STATS,key=len,reverse=True))
 SIDE_MAP={'over':'over','higher':'over','more':'over','o':'over','under':'under','lower':'under','less':'under','u':'under'}
@@ -137,10 +142,23 @@ def prior(db,name,cut):
     rows=db.execute('SELECT day,mins,attempts,made FROM games WHERE player=? AND day<? AND available<? AND mins>0 ORDER BY day DESC LIMIT 50',(name,cut,cut)).fetchall()
     return rows if rows else players.prior(db,name,cut)
 
+def find_player_smart(db,lg,name,cut):
+    pid=players.find(db,lg,name,cut)
+    if pid: return pid,name
+    # Split OCR-fused initials like "AJDillon" -> "AJ Dillon"
+    m=re.fullmatch(r'([a-z]{2})([a-z]{3,})',name.strip(),re.I)
+    if m:
+        alt=m.group(1)+' '+m.group(2)
+        pid=players.find(db,lg,alt,cut)
+        if pid: return pid,alt
+    return None,name
+
 def prior_for(db,lg,col,name,cut):
     if lg=='NBA' and col=='triples':
         return prior(db,name,cut)
-    return [(d,load,None,val) for d,load,val in players.prior_stat(db,lg,name,col,cut)]
+    pid,resolved=find_player_smart(db,lg,name,cut)
+    if not pid: return []
+    return [(d,load,None,val) for d,load,val in players.prior_stat(db,lg,resolved,col,cut)]
 
 def analyze(db,q):
     try:
@@ -171,8 +189,11 @@ def analyze(db,q):
         if mkt_p is not None:
             report['market_prob']=mkt_p
         if active_db:
-            pid=players.find(db,lg,name,cut)
+            pid,resolved_name=find_player_smart(db,lg,name,cut)
             if pid:
+                nm_row=db.execute("SELECT name FROM box WHERE lg=? AND pid=? ORDER BY day DESC LIMIT 1",(lg,pid)).fetchone()
+                canon=nm_row[0] if nm_row and nm_row[0] else resolved_name
+                report['player']=canon
                 fit=model.fit_leg(db,lg,pid,col,side,line,cut)
                 if fit['model_prob'] is not None:
                     pos_row=db.execute("SELECT pos FROM box WHERE lg=? AND pid=? ORDER BY day DESC LIMIT 1",(lg,pid)).fetchone()
@@ -186,7 +207,7 @@ def analyze(db,q):
                     game_tag=''
                     if fit['club'] and fit['opponent']:
                         game_tag='|'.join(sorted([fit['club'],fit['opponent']]))
-                    specs.append(dict(label=f'{name} {side} {line} {label}',lg=lg,pid=pid,stat=col,side=side,
+                    specs.append(dict(label=f'{canon} {side} {line} {label}',lg=lg,pid=pid,stat=col,side=side,
                         threshold=line,cut=cut,club=fit['club'],game=game_tag,
                         pos=(pos_row[0] if pos_row else ''),model_prob=fit['model_prob'],
                         market_prob=mkt_p,rows=fit['rows']))
