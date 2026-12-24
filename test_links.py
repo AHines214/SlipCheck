@@ -28,3 +28,14 @@ class LinkChecks(unittest.TestCase):
         self.assertEqual(links.parse_link(wrapped),('KXMVECROSSCATEGORY-S2026O5URLERL62TACVCN','KXMVECROSSCATEGORY-S2026O5URLERL62TACVCN-PX6Y4VQFE',''))
         bad='https://nam02.safelinks.protection.outlook.com/?url=https%3A%2F%2Fevil.example%2Fs%2Fm%2FA-B%2FC&reserved=0'
         with self.assertRaises(ValueError): links.parse_link(bad)
+    def test_combo_summary_math(self):
+        m=dict(allowed_leg_misses=0,last_price_dollars='0.0130',yes_ask_dollars='1.0000')
+        legs=[dict(label='A',player=dict(games=50,rate=0.5)),dict(label='B',player=dict(games=50,rate=0.4)),dict(label='C',player=None)]
+        cb=links.combo_summary(m,'yes',legs,self.db)
+        self.assertAlmostEqual(cb['independent_product'],0.2,places=5)
+        self.assertAlmostEqual(cb['market_implied'],0.013,places=4)
+        self.assertEqual(cb['used_legs'],2)
+        self.assertEqual(cb['skipped'],['C'])
+        self.assertNotIn('ask_price',cb)
+        cb_no=links.combo_summary(m,'no',legs,self.db)
+        self.assertAlmostEqual(cb_no['independent_product'],0.8,places=5)

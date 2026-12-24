@@ -215,7 +215,8 @@ def prop(db,m,side,today=None):
     message=f'Historical only • {hits}/{n} appearances ({hits/n:.1%})' if n>=20 else f'Only {n} appearances with usable stats. Minimum 20 for a rate.'
     if len(logs)>n:message+=f' Missing stats in {len(logs)-n} of the last {len(logs)} appearances.'
     return dict(game_key=game_key,history=message,player=dict(league=lg,id=pid,cutoff=str(cut),name=label[1],team=club,field=col,
-                day=str(day),games=n,average=round(sum(r[col] for r in good)/n,2),last=good[0]['day']))
+                day=str(day),games=n,hits=hits,rate=round(hits/n,6),threshold=threshold,side=side,
+                average=round(sum(r[col] for r in good)/n,2),last=good[0]['day']))
 
 def update_availability(db,lg):
     sport='basketball/nba' if lg=='NBA' else 'football/nfl'

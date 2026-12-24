@@ -4,8 +4,10 @@ import history,features,players
 import http.client
 import urllib.request, urllib.error
 import json
+import math
 import re
 import time
+from collections import defaultdict
 from urllib.parse import parse_qs, urlsplit, unquote
 
 ID=re.compile(r'[A-Z0-9][A-Z0-9_.-]{1,180}')
@@ -94,6 +96,63 @@ def describe(m,side,db,analyze,choose=False):
     if side and 'history' not in card:card['history']='Market details only. No verified history for this selection.'
     return card
 
+def combo_summary(m,side,leg_cards,db):
+    """Descriptive combo metrics: Kalshi print, naive uncorrelated product, and empirical same-game overlaps."""
+    import math
+    misses=m.get('allowed_leg_misses',0)
+    used=[]; skipped=[]
+    for c in leg_cards:
+        p=c.get('player')
+        if p and p.get('games',0)>=20 and p.get('rate') is not None:
+            used.append(c)
+        else:
+            skipped.append(c.get('label') or c.get('ticker','leg'))
+    out=dict(side=side,total_legs=len(leg_cards),used_legs=len(used),skipped=skipped,allowed_misses=misses,overlaps=[])
+    lp=m.get('last_price_dollars')
+    if lp is not None:
+        try:
+            v=float(lp)
+            if 0<v<1:
+                out['last_price']=round(v,4)
+                out['market_implied']=round(v if side=='yes' else 1-v,4)
+        except (TypeError,ValueError): pass
+    ask=m.get(side+'_ask_dollars')
+    if ask is not None:
+        try:
+            av=float(ask)
+            if 0<av<1: out['ask_price']=round(av,4)
+        except (TypeError,ValueError): pass
+    if used and misses in (0,None):
+        prod=math.prod(c['player']['rate'] for c in used)
+        out['independent_product']=round(prod if side=='yes' else 1-prod,6)
+    # Empirical same-game joint hit rates (no independence assumption)
+    by_player=defaultdict(list); by_team=defaultdict(list)
+    cache={}
+    for c in used:
+        p=c['player']
+        if not (p.get('league') and p.get('id') and p.get('cutoff') and p.get('field') and players.active(db)): continue
+        key=(p['league'],p['id'],p['cutoff'])
+        if key not in cache:
+            cache[key]={r['day']:r for r in players.game_log(db,p['league'],p['id'],p['cutoff'])}
+        flags={d:(r[p['field']]>=p['threshold'])==(p['side']=='yes')
+               for d,r in cache[key].items() if r.get(p['field']) is not None}
+        if not flags: continue
+        entry=(c.get('label') or p['name'],flags)
+        by_player[(p['name'],p['team'],c.get('game_key',''))].append(entry)
+        by_team[(p['team'],c.get('game_key',''))].append(entry)
+    def add_overlap(label,entries):
+        if len(entries)<2: return
+        common=set.intersection(*(set(f) for _,f in entries))
+        if not common: return
+        hits=sum(all(f[d] for _,f in entries) for d in common)
+        out['overlaps'].append(dict(label=label,legs=len(entries),hits=hits,games=len(common),rate=round(hits/len(common),4)))
+    for (name,team,_),entries in by_player.items():
+        add_overlap(f'{name} ({len(entries)} legs)',entries)
+    for (team,_),entries in by_team.items():
+        if len({e[0].split(':')[0] for e in entries})>1 or len(entries)>len(by_player):
+            add_overlap(f'{team} stack ({len(entries)} legs)',entries)
+    return out
+
 def resolve(q,db,analyze,fetch=request):
     deadline=time.monotonic()+24
     try:
@@ -140,10 +199,11 @@ def resolve(q,db,analyze,fetch=request):
                 if not child or s not in ('yes','no') or leg.get('event_ticker',child['event_ticker'])!=child['event_ticker']:
                     raise ValueError('Could not verify every leg. Share the complete slip.')
                 cards.append(describe(child,s,db,analyze))
+            cards[0]['combo']=combo_summary(m,side,cards[1:],db)
         message='Market checked. No trained probability available.' if side else 'Choose your side. The link did not specify Yes or No.'
         if legs:
             message=('Showing the listed combo by default. Your link omitted the overall side.' if implied else ('Reviewing the listed combo.' if side=='yes' else 'Reviewing No on the whole combo. Original leg definitions are shown below.'))
-            message+=f" {len(legs)} component selections. Allowed misses: {m.get('allowed_leg_misses','unspecified')}. No combined estimate."
+            message+=f" {len(legs)} component selections. Allowed misses: {m.get('allowed_leg_misses','unspecified')}. Descriptive combo metrics shown below (not a correlated win probability)."
         return dict(status='imported' if side else 'needs_details',title=title or 'Kalshi',summary=message,items=cards)
     except (OSError,http.client.HTTPException,KeyError,TypeError,AttributeError,json.JSONDecodeError):
         return dict(status='unavailable',summary='Kalshi lookup failed or timed out. Retry or use the screenshot option.')

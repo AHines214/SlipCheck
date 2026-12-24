@@ -101,6 +101,25 @@ function context(card,c,ticker){
 }
 function render(r){
   out.replaceChildren();msg.textContent=r.summary;
+  const combo=r.items?.[0]?.combo;
+  if(combo){
+    const box=el(out,'article','','combo-top');
+    el(box,'small','COMBINED SUMMARY • '+combo.side.toUpperCase());
+    const grid=el(box,'div','','cards');
+    const pct=x=>x==null?'—':(100*x).toFixed(x<0.01?2:1)+'%';
+    const cells=[];
+    if(combo.independent_product!=null)cells.push(['Naive product ('+combo.used_legs+'/'+combo.total_legs+' legs)',pct(combo.independent_product)]);
+    if(combo.market_implied!=null)cells.push(['Kalshi last trade',pct(combo.market_implied)+' ($'+combo.last_price.toFixed(4)+')']);
+    if(combo.ask_price!=null)cells.push(['Current '+combo.side.toUpperCase()+' ask','$'+combo.ask_price.toFixed(4)]);
+    if(!cells.length)cells.push(['Combined metrics','Insufficient leg history']);
+    for(const [name,value] of cells){const tile=el(grid,'div');el(tile,'span',name);el(tile,'strong',value)}
+    if(combo.overlaps?.length){
+      el(box,'small','EMPIRICAL SAME-GAME OVERLAPS','quiet');
+      table(box,['Group','Hit rate','Overlap games'],combo.overlaps.map(o=>[o.label,o.hits+'/'+o.games+' ('+(100*o.rate).toFixed(1)+'%)',o.games]))
+    }
+    const skipNote=combo.skipped?.length?' Excluded (<20 games or unsupported): '+combo.skipped.join('; ')+'.':'';
+    el(box,'p','Descriptive only — naive product assumes independence and misses same-game correlation. Not a trained win probability.'+skipNote,'quiet')
+  }
   for(const m of r.items||[]){
     const card=el(out,'article','',m.switch?'parent':'');
     const v=m.record;
