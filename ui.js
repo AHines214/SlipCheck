@@ -214,36 +214,60 @@ function render(r){
     if(m.rules||m.ticker){const d=details(card,'Market details & rules');el(d,'p',m.ticker);el(d,'p',m.rules)}
   }
 }
-const picEl=$('#pic'), drop=$('#dropzone');
+const picEl=$('#pic'), drop=$('#dropzone'), loadingEl=$('#loading'), loadTitle=$('#loadtitle'), loadSub=$('#loadsub');
 function todayIso(){return new Date().toISOString().slice(0,10)}
 function isSingleUrl(text){return /^https:\/\/\S+$/.test(text.trim())}
+function setBusy(on,title='Checking Slip',sub=''){
+  if(drop)drop.hidden=on;
+  if(loadingEl)loadingEl.hidden=!on;
+  if(loadTitle)loadTitle.textContent=title;
+  if(loadSub)loadSub.textContent=sub;
+  const go=$('.go');if(go)go.disabled=on;
+}
+async function shrinkImage(file){
+  // Convert HEIC (on Safari) / downscale huge 4K iPhone screenshots to <=1400px PNG for fast, reliable OCR
+  try{
+    const url=URL.createObjectURL(file);
+    const img=await new Promise((res,rej)=>{const i=new Image();i.onload=()=>res(i);i.onerror=rej;i.src=url});
+    URL.revokeObjectURL(url);
+    const maxW=1400, scale=img.width>maxW?maxW/img.width:1;
+    const c=document.createElement('canvas');
+    c.width=Math.round(img.width*scale);c.height=Math.round(img.height*scale);
+    const ctx=c.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,c.width,c.height);ctx.drawImage(img,0,0,c.width,c.height);
+    const blob=await new Promise(res=>c.toBlob(res,'image/png'));
+    return blob||file;
+  }catch{return file}
+}
 let serial=0;
 async function run(choice={},sample=false){
   const text=input.value.trim();
   if(!sample&&!text){msg.textContent='Paste a link, slip text, or screenshot first.';return}
-  const id=++serial;out.replaceChildren();msg.textContent='Checking selections…';$('.go').disabled=true;
+  const id=++serial;out.replaceChildren();msg.textContent='';
+  setBusy(true,'Checking Slip',isSingleUrl(text)?'Fetching market details & running model…':'Running correlated model…');
   try{
     let r;
     if(sample)r=await api('/example',{});
     else if(Object.keys(choice).length||isSingleUrl(text))r=await api('/import',{url:text,...choice});
     else r=await api('/analyze',{text,day:todayIso(),confirmed:true});
     if(id===serial)render(r)
-  }catch{if(id===serial)msg.textContent='The request failed. Check your server, then try again.'}
-  finally{if(id===serial)$('.go').disabled=false}
+  }catch{if(id===serial)msg.textContent='The request failed. Check your connection and try again.'}
+  finally{if(id===serial)setBusy(false)}
 }
 async function readImage(file){
   if(!file)return;
-  const id=++serial;out.replaceChildren();msg.textContent='Reading screenshot…';$('.go').disabled=true;
+  const id=++serial;out.replaceChildren();msg.textContent='';
+  setBusy(true,'Checking Slip','Reading screenshot…');
   try{
-    const res=await fetch('/ocr',{method:'POST',headers:{'X-Local':'1'},body:file,signal:AbortSignal.timeout(25000)});
+    const payload=await shrinkImage(file);
+    const res=await fetch('/ocr',{method:'POST',headers:{'X-Local':'1'},body:payload,signal:AbortSignal.timeout(60000)});
     const data=await res.json();
     if(id!==serial)return;
-    if(!res.ok||!data.text){msg.textContent=data.summary||'Could not read text from that image. Try PNG, JPEG, or WEBP.';return}
+    if(!res.ok||!data.text){msg.textContent=data.summary||'Could not read text from that image. Try cropping closer to the picks.';return}
     input.value=data.text;
     input.rows=Math.min(12,Math.max(3,data.text.split('\n').length+1));
     await run();
-  }catch{if(id===serial)msg.textContent='Screenshot read failed. Try a clearer PNG, JPEG, or WEBP.'}
-  finally{if(id===serial)$('.go').disabled=false}
+  }catch{if(id===serial)msg.textContent='Screenshot read failed or timed out. Try cropping closer to the picks.'}
+  finally{if(id===serial)setBusy(false)}
 }
 input.oninput=()=>{serial++;out.replaceChildren();msg.textContent='';$('.go').disabled=false};
 input.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&isSingleUrl(input.value)){e.preventDefault();run()}};

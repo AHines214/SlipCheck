@@ -275,24 +275,34 @@ def ocr(data):
     is_png=data.startswith(b'\x89PNG\r\n\x1a\n')
     is_jpg=data.startswith(b'\xff\xd8\xff')
     is_webp=len(data)>12 and data[:4]==b'RIFF' and data[8:12]==b'WEBP'
-    is_heic=len(data)>12 and data[4:8]==b'ftyp' and data[8:12] in (b'heic',b'heix',b'hevc',b'hevx',b'mif1',b'msf1',b'heis',b'hevm')
+    is_heic=len(data)>12 and data[4:8]==b'ftyp' and data[8:12] in (b'heic',b'heix',b'hevc',b'hevx',b'mif1',b'msf1',b'heis',b'hevm',b'avif')
     if is_heic:
         with tempfile.TemporaryDirectory() as td:
             src=pathlib.Path(td)/'in.heic'
             dst=pathlib.Path(td)/'out.png'
             src.write_bytes(data)
             try:
-                subprocess.run(['heif-convert',str(src),str(dst)],capture_output=True,timeout=20,check=True)
+                proc=subprocess.run(['heif-convert',str(src),str(dst)],capture_output=True,timeout=30)
             except FileNotFoundError:
-                raise ValueError('HEIC converter missing on server. Convert to PNG/JPEG or install libheif-examples.')
+                raise ValueError('HEIC converter missing on server. Save as PNG/JPEG or install libheif-examples.')
             pngs=sorted(pathlib.Path(td).glob('out*.png'))
-            if not pngs:
-                raise ValueError('Could not decode that HEIC image. Try taking a fresh screenshot or saving as JPEG.')
+            if proc.returncode!=0 or not pngs:
+                detail=(proc.stderr or proc.stdout).decode(errors='ignore').strip()[:160]
+                print('HEIC ERR:',detail,flush=True)
+                raise ValueError('Could not decode HEIC image'+(f': {detail}' if detail else '.'))
             data=pngs[0].read_bytes()
     elif not (is_png or is_jpg or is_webp):
         raise ValueError('Unsupported image format. Use PNG, JPEG, WEBP, or iPhone HEIC/HEIF.')
-    raw=subprocess.run(['tesseract','stdin','stdout','--psm','3'],input=data,capture_output=True,timeout=20,check=True).stdout.decode()
-    return clean_ocr(raw)
+    env={**os.environ,'OMP_THREAD_LIMIT':'1'}
+    try:
+        proc=subprocess.run(['tesseract','stdin','stdout','--psm','3','--oem','1'],input=data,capture_output=True,timeout=45,env=env)
+    except subprocess.TimeoutExpired:
+        raise ValueError('Screenshot took too long to read. Crop closer to the picks and try again.')
+    if proc.returncode!=0:
+        detail=(proc.stderr or b'').decode(errors='ignore').strip()[:160]
+        print('TESS ERR:',detail,flush=True)
+        raise ValueError('Could not read that image'+(f': {detail}' if detail else '.'))
+    return clean_ocr(proc.stdout.decode(errors='ignore'))
 
 class Handler(BaseHTTPRequestHandler):
     def send(self,data,typ='application/json',code=200):
