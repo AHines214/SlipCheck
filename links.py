@@ -14,21 +14,34 @@ def identifier(s):
         raise ValueError('This link does not identify a supported market. Try the full Kalshi market page.')
     return s.upper()
 
+def unwrap_safelink(raw_url):
+    u=urlsplit(raw_url)
+    if u.netloc.lower().endswith('.safelinks.protection.outlook.com'):
+        inner=parse_qs(u.query).get('url',[])
+        if len(inner)!=1 or not inner[0].startswith('https://'):
+            raise ValueError('Unrecognized SafeLinks wrapper. Copy the Kalshi URL directly.')
+        return urlsplit(inner[0].rstrip('.,)'))
+    return u
+
 def parse_link(raw):
     if not isinstance(raw,str) or len(raw)>4096: raise ValueError('Paste one public link.')
     urls=re.findall(r'https://[^\s<>"]+',raw)
     if len(urls)!=1: raise ValueError('Paste one public HTTPS link.')
-    u=urlsplit(urls[0].rstrip('.,)'))
+    u=unwrap_safelink(urls[0].rstrip('.,)'))
     if u.netloc.lower() not in ('kalshi.com','www.kalshi.com'):
         raise ValueError('This provider or short link is unsupported. Copy the full public Kalshi market URL.')
-    p=unquote(u.path).strip('/').split('/')
-    if p[0] not in ('markets','market','events','event','combo','combos'):
-        raise ValueError('Unrecognized Kalshi link. Open the market and copy the full page URL.')
-    base=identifier(p[-1])
+    p=[seg for seg in unquote(u.path).strip('/').split('/') if seg]
     q={k.lower():v for k,v in parse_qs(u.query,keep_blank_values=True).items()}
-    vals=sum((q.get(k,[]) for k in ('market','market_ticker','marketticker')),[])
-    if len(vals)>1: raise ValueError('Multiple market IDs. Copy a single market or combo link.')
-    ticker=identifier(vals[0]) if vals else base
+    if len(p) in (3,4) and p[0]=='s' and p[1]=='m':
+        base=identifier(p[2])
+        ticker=identifier(p[2]+'-'+p[3]) if len(p)==4 else base
+    elif p and p[0] in ('markets','market','events','event','combo','combos'):
+        base=identifier(p[-1])
+        vals=sum((q.get(k,[]) for k in ('market','market_ticker','marketticker')),[])
+        if len(vals)>1: raise ValueError('Multiple market IDs. Copy a single market or combo link.')
+        ticker=identifier(vals[0]) if vals else base
+    else:
+        raise ValueError('Unrecognized Kalshi link. Open the market and copy the full page URL.')
     sides=q.get('side',[])
     if sides and (len(sides)!=1 or sides[0].lower() not in ('yes','no')): raise ValueError('Unclear selection side.')
     return base,ticker,sides[0].lower() if sides else ''

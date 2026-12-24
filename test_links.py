@@ -21,3 +21,10 @@ class LinkChecks(unittest.TestCase):
     def test_foreign(self):self.assertNotIn('items',self.runlink(URL,ticker='OTHER-1',side='yes'))
     def test_no_side(self):self.assertTrue(self.runlink(URL+'?market='+KEY)['items'][0]['choose'])
     def test_incomplete(self):self.assertNotIn('items',self.runlink('https://kalshi.com/'))
+    def test_share_link_and_safelink(self):
+        short='https://kalshi.com/s/m/KXMVECROSSCATEGORY-S2026O5URLERL62TACVCN/PX6Y4VQFE?r=mnhbxoov'
+        self.assertEqual(links.parse_link(short),('KXMVECROSSCATEGORY-S2026O5URLERL62TACVCN','KXMVECROSSCATEGORY-S2026O5URLERL62TACVCN-PX6Y4VQFE',''))
+        wrapped='https://nam02.safelinks.protection.outlook.com/?url=https%3A%2F%2Fkalshi.com%2Fs%2Fm%2FKXMVECROSSCATEGORY-S2026O5URLERL62TACVCN%2FPX6Y4VQFE%3Fr%3Dmnhbxoov&data=05%7C02%7C&reserved=0'
+        self.assertEqual(links.parse_link(wrapped),('KXMVECROSSCATEGORY-S2026O5URLERL62TACVCN','KXMVECROSSCATEGORY-S2026O5URLERL62TACVCN-PX6Y4VQFE',''))
+        bad='https://nam02.safelinks.protection.outlook.com/?url=https%3A%2F%2Fevil.example%2Fs%2Fm%2FA-B%2FC&reserved=0'
+        with self.assertRaises(ValueError): links.parse_link(bad)

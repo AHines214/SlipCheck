@@ -165,7 +165,7 @@ def bootstrap():
     db.close()
 
 PROPS={'NBA3PT':'triples','NBAPTS':'pts','NBAREB':'reb','NBAAST':'ast',
-       'NFLPASSYDS':'passyd','NFLRUSHYDS':'rushyd','NFLRECYDS':'recyd','NFLREC':'catches'}
+       'NFLPASSYDS':'passyd','NFLRUSHYDS':'rushyd','NFLRSHYDS':'rushyd','NFLRECYDS':'recyd','NFLREC':'catches'}
 def prop(db,m,side,today=None):
     """Require exact athlete and threshold matches and handle missing stat lines explicitly."""
     import re
