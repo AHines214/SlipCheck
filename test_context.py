@@ -94,6 +94,25 @@ class Context(unittest.TestCase):
         self.assertEqual([l['side'] for l in r['legs']],['over','under','over'])
         self.assertEqual(r['combo']['used_legs'],3)
         self.assertIn('independent_product',r['combo'])
+    def test_kalshi_pasted_slip_text(self):
+        text='\n'.join([
+            'HOU Texans vs PHI Eagles',
+            'C.J. Stroud: 2+ passing TDs 43%',
+            'C.J. Stroud: 200+ passing yards 62%',
+            'Dalton Schultz: 25+ receiving yards 47%',
+            'Woody Marks: 10+ receiving yards 58%',
+            'No · Jawhar Jordan: 50+ rushing yards 71%',
+            'No · AJ Dillon: 15+ rushing yards 48%',
+            'No · Tank Bigsby: 70+ rushing yards 67%',
+            'Woody Marks: 1+ touchdowns 35%',
+        ])
+        r=app.analyze(self.db,dict(day='2026-12-24',text=text,confirmed=True))
+        self.assertEqual(len(r['legs']),8)
+        self.assertNotIn('skipped',r)
+        self.assertEqual([l['side'] for l in r['legs']],['over','over','over','over','under','under','under','over'])
+        self.assertEqual(r['legs'][0]['line'],1.5)
+        self.assertEqual(r['legs'][4]['line'],49.5)
+        self.assertEqual(r['combo']['used_legs'],7)
     def test_roster(self):
         self.assertTrue(len(self.nfl['teams'][0]['players'])>=30)
         self.assertTrue(all(x['games']<=5 for x in self.nba['teams'][1]['players']))

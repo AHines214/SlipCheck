@@ -57,14 +57,17 @@ STATS={
 }
 STAT_RE='|'.join(re.escape(k) for k in sorted(STATS,key=len,reverse=True))
 SIDE_MAP={'over':'over','higher':'over','more':'over','under':'under','lower':'under','less':'under'}
-LEG_RE=re.compile(rf"([\w .’'\-]+?)\s+(?:(over|under|higher|lower|more|less)\s+(\d{{1,3}}\.5)|(\d{{1,3}})\+)\s+({STAT_RE})",re.I)
+LEG_RE=re.compile(rf"^(?:(yes|no)\s*[·•:\-]\s*)?([\w .’'\-]+?):?\s+(?:(over|under|higher|lower|more|less)\s+(\d{{1,3}}\.5)|(\d{{1,3}})\+)\s+({STAT_RE})(?:\s+(?:\d+(?:\.\d+)?%|[+-]\d{{3,4}}|\$\d+(?:\.\d+)?))?$",re.I)
+MATCHUP_RE=re.compile(r'^[A-Za-z0-9.\s]+?\s+(?:vs\.?|@|at)\s+[A-Za-z0-9.\s]+$',re.I)
 
 def parse(line):
     m=LEG_RE.fullmatch(line.strip())
-    if not m: raise ValueError('Check every leg. Example: "Desmond Bane over 2.5 made threes" or "C.J. Stroud more 219.5 pass yards".')
-    player,side,threshold,count,stat=m.groups()
+    if not m: raise ValueError('Check every leg. Example: "Desmond Bane over 2.5 made threes" or "C.J. Stroud: 200+ passing yards 62%".')
+    prefix,player,side,threshold,count,stat=m.groups()
     lg,col,label=STATS[re.sub(r'\s+',' ',stat.strip().lower())]
     norm_side=SIDE_MAP[side.lower()] if side else 'over'
+    if prefix and prefix.lower()=='no':
+        norm_side='under' if norm_side=='over' else 'over'
     return (player.strip().casefold(),norm_side,float(threshold) if threshold else int(count)-.5,lg,col,label)
 
 def prior(db,name,cut):
@@ -87,6 +90,7 @@ def analyze(db,q):
         if q.get('confirmed') is not True: raise ValueError('Confirm all selections, game date and rules first.')
         legs=[]; skipped=[]
         for s in lines:
+            if MATCHUP_RE.fullmatch(s.strip()) and not re.search(r'\d',s): continue
             try: legs.append(parse(s))
             except ValueError: skipped.append(s.strip())
         if not legs:
