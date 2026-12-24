@@ -114,6 +114,19 @@ def prior(db,name,cut):
     if not pid:return []
     return db.execute("SELECT day,load,tpa,triples FROM box WHERE lg='NBA' AND pid=? AND day<? ORDER BY day DESC LIMIT 50",(pid,cut)).fetchall()
 
+STAT_SQL={'pts':'pts','reb':'reb','ast':'ast','triples':'triples',
+          'passyd':'passyd','rushyd':'rushyd','recyd':'recyd','catches':'catches',
+          'att':'att','rush':'rush','targets':'targets',
+          'rushrec':'CASE WHEN rushyd IS NOT NULL AND recyd IS NOT NULL THEN rushyd+recyd END'}
+
+def prior_stat(db,lg,name,stat,cut):
+    if lg not in ('NBA','NFL') or stat not in STAT_SQL or not active(db):return []
+    pid=find(db,lg,name,cut)
+    if not pid:return []
+    expr=STAT_SQL[stat]
+    rows=db.execute(f"SELECT day,load,{expr} FROM box WHERE lg=? AND pid=? AND day<? ORDER BY day DESC LIMIT 50",(lg,pid,cut)).fetchall()
+    return [r for r in rows if r[2] is not None]
+
 def game_log(db,lg,pid,cut):
     cols='day,club,opponent,load,pts,reb,ast,triples,tpa' if lg=='NBA' else 'day,club,opponent,load,passyd,rushyd,recyd,catches'
     rows=db.execute(f'SELECT {cols} FROM box WHERE lg=? AND pid=? AND day<? ORDER BY day DESC LIMIT 50',(lg,pid,cut))

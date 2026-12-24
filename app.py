@@ -25,15 +25,45 @@ def ingest(db,path):
             db.execute('INSERT OR REPLACE INTO games VALUES(?,?,?,?,?,?)',(day.isoformat(),available.isoformat(),name,m,a,k))
     return len(seen)
 
+STATS={
+    'made threes':('NBA','triples','made threes'),'threes':('NBA','triples','made threes'),
+    '3pm':('NBA','triples','made threes'),'three-pointers made':('NBA','triples','made threes'),
+    'points':('NBA','pts','points'),'pts':('NBA','pts','points'),
+    'rebounds':('NBA','reb','rebounds'),'reb':('NBA','reb','rebounds'),'rebs':('NBA','reb','rebounds'),
+    'assists':('NBA','ast','assists'),'ast':('NBA','ast','assists'),'asts':('NBA','ast','assists'),
+    'pass yards':('NFL','passyd','pass yards'),'passing yards':('NFL','passyd','pass yards'),
+    'pass yds':('NFL','passyd','pass yards'),'passing yds':('NFL','passyd','pass yards'),
+    'rush yards':('NFL','rushyd','rush yards'),'rushing yards':('NFL','rushyd','rush yards'),
+    'rush yds':('NFL','rushyd','rush yards'),'rushing yds':('NFL','rushyd','rush yards'),
+    'receiving yards':('NFL','recyd','receiving yards'),'rec yards':('NFL','recyd','receiving yards'),
+    'receiving yds':('NFL','recyd','receiving yds'),'rec yds':('NFL','recyd','receiving yards'),
+    'rush + rec yards':('NFL','rushrec','rush + rec yards'),'rush+rec yards':('NFL','rushrec','rush + rec yards'),
+    'rush & rec yards':('NFL','rushrec','rush + rec yards'),'rush + rec yds':('NFL','rushrec','rush + rec yards'),
+    'rushing + receiving yards':('NFL','rushrec','rush + rec yards'),'scrimmage yards':('NFL','rushrec','rush + rec yards'),
+    'receptions':('NFL','catches','receptions'),'catches':('NFL','catches','receptions'),'rec':('NFL','catches','receptions'),
+    'pass attempts':('NFL','att','pass attempts'),'passing attempts':('NFL','att','pass attempts'),'pass att':('NFL','att','pass attempts'),
+    'rush attempts':('NFL','rush','rush attempts'),'rushing attempts':('NFL','rush','rush attempts'),
+    'rush att':('NFL','rush','rush attempts'),'carries':('NFL','rush','rush attempts'),
+    'targets':('NFL','targets','targets'),'tgt':('NFL','targets','targets'),
+}
+STAT_RE='|'.join(re.escape(k) for k in sorted(STATS,key=len,reverse=True))
+LEG_RE=re.compile(rf"([\w .’'\-]+?)\s+(?:(over|under)\s+(\d{{1,3}}\.5)|(\d{{1,3}})\+)\s+({STAT_RE})",re.I)
+
 def parse(line):
-    m=re.fullmatch(r"([\w .’'\-]+?)\s+(?:(over|under)\s+(\d{1,2}\.5)|(\d{1,2})\+)\s+(?:made threes|threes|3pm|three-pointers made)",line.strip(),re.I)
-    if not m: raise ValueError('Check every leg. Use Player A over 2.5 made threes or Player A 3+ threes.')
-    player,side,threshold,count=m.groups()
-    return (player.strip().casefold(),(side or 'over').lower(),float(threshold) if threshold else int(count)-.5)
+    m=LEG_RE.fullmatch(line.strip())
+    if not m: raise ValueError('Check every leg. Example: "Desmond Bane over 2.5 made threes" or "C.J. Stroud over 219.5 pass yards".')
+    player,side,threshold,count,stat=m.groups()
+    lg,col,label=STATS[re.sub(r'\s+',' ',stat.strip().lower())]
+    return (player.strip().casefold(),(side or 'over').lower(),float(threshold) if threshold else int(count)-.5,lg,col,label)
 
 def prior(db,name,cut):
     rows=db.execute('SELECT day,mins,attempts,made FROM games WHERE player=? AND day<? AND available<? AND mins>0 ORDER BY day DESC LIMIT 50',(name,cut,cut)).fetchall()
     return rows if rows else players.prior(db,name,cut)
+
+def prior_for(db,lg,col,name,cut):
+    if lg=='NBA' and col=='triples':
+        return prior(db,name,cut)
+    return [(d,load,None,val) for d,load,val in players.prior_stat(db,lg,name,col,cut)]
 
 def analyze(db,q):
     try:
@@ -43,29 +73,41 @@ def analyze(db,q):
         cut=date(str(q.get('day',''))).isoformat()
         lines=[s for s in raw.splitlines() if s.strip()]
         if not 1<=len(lines)<=30: raise ValueError('Enter 1 to 30 selections.')
-        legs=[parse(s) for s in lines]
         if q.get('confirmed') is not True: raise ValueError('Confirm all selections, game date and rules first.')
+        legs=[]; skipped=[]
+        for s in lines:
+            try: legs.append(parse(s))
+            except ValueError: skipped.append(s.strip())
+        if not legs:
+            raise ValueError('No supported legs found. Unrecognized: '+', '.join(skipped)+'. Example: "C.J. Stroud over 219.5 pass yards" or "Desmond Bane over 2.5 made threes".')
     except ValueError as e: return dict(status='needs_details',summary=str(e))
     reports=[]; joint=None
-    for name,side,line in legs:
-        rows=prior(db,name,cut)
+    for name,side,line,lg,col,label in legs:
+        rows=prior_for(db,lg,col,name,cut)
         n=len(rows)
-        report=dict(player=name,side=side,line=line,games=n)
+        report=dict(player=name,side=side,line=line,league=lg,stat=label,games=n)
         if n>=20:
-            flags=[k>line if side=='over' else k<line for _,_,_,k in rows]
-            if len({leg[0] for leg in legs})==1:
-                joint=flags if joint is None else [a and b for a,b in zip(joint,flags)]
-            p=sum(flags)/n
+            by_day={d:(k>line if side=='over' else k<line) for d,_,_,k in rows}
+            hits=sum(by_day.values())
+            if not skipped and len({leg[0] for leg in legs})==1 and len({leg[3] for leg in legs})==1:
+                joint=dict(by_day) if joint is None else {d:joint[d] and by_day[d] for d in joint if d in by_day}
+            p=hits/n
             z=1.96
             center=(p+z*z/(2*n))/(1+z*z/n)
             radius=z*math.sqrt(p*(1-p)/n+z*z/(4*n*n))/(1+z*z/n)
-            report.update(hits=sum(flags),historical_rate=round(p,4),wilson95=[round(center-radius,4),round(center+radius,4)],
+            report.update(hits=hits,historical_rate=round(p,4),wilson95=[round(center-radius,4),round(center+radius,4)],
                 first=rows[-1][0],last=rows[0][0],mean_minutes=round(sum(r[1] for r in rows)/n,2),
-                mean_attempts=round(sum(r[2] for r in rows)/n,2))
+                mean_value=round(sum(r[3] for r in rows)/n,2))
+            if lg=='NBA' and col=='triples':
+                report['mean_attempts']=round(sum(r[2] for r in rows)/n,2)
         reports.append(report)
+    if skipped:
+        return dict(status='needs_details',
+            summary='Showing supported legs only. Unsupported/unrecognized lines skipped: '+' | '.join(skipped),
+            legs=reports,skipped=skipped,all_hit_rate=None)
     return dict(status='historical_only' if all('hits' in r for r in reports) else 'insufficient_data',
         summary='Past hit rates only. No trained prediction. Minimum 20 eligible appearances. Joint rate available only for one player in one game.',
-        legs=reports,all_hit_rate=round(sum(joint)/len(joint),4) if joint is not None else None)
+        legs=reports,all_hit_rate=round(sum(joint.values())/len(joint),4) if joint else (0 if joint is not None and len(joint)==0 else None))
 
 def replay(db):
     scores=[]
@@ -79,9 +121,32 @@ def replay(db):
         brier=sum(x for x,_ in scores)/len(scores) if scores else None,
         log_loss=sum(x for _,x in scores)/len(scores) if scores else None)
 
+def clean_ocr(text):
+    """Pair sportsbook 'Player\\nOver X.5 Stat' lines while preserving unrecognized legs."""
+    prop_re=re.compile(r'^(?:(?:over|under)\s+\d{1,3}(?:\.\d+)?|\d{1,3}\+)\s+[a-z].*$',re.I)
+    name_re=re.compile(r"^(?:[A-Z][\w.’'\-]*(?:\s+[A-Z][\w.’'\-]*){1,3}|[A-Z]{2,}[a-z][\w.’'\-]*)$")
+    out=[]; pending=None
+    for raw in text.splitlines():
+        s=raw.strip().strip('.,;:')
+        if not s: continue
+        if re.search(r'\b(picks?|vs\.?|@|\$\d+)\b',s,re.I): continue
+        s_prop=re.sub(r'^[^\w]+|(?:^[a-z]{1,2}\s+(?=(?:over|under)\b))','',s,flags=re.I).strip()
+        if pending and prop_re.match(s_prop):
+            out.append(pending+' '+s_prop)
+            pending=None
+            continue
+        if pending:
+            pending=None
+        if prop_re.match(s_prop):
+            out.append(s_prop)
+        elif name_re.match(s):
+            pending=s
+    return '\n'.join(out) if out else text.strip()
+
 def ocr(data):
     if not data.startswith((b'\x89PNG\r\n\x1a\n',b'\xff\xd8\xff')): raise ValueError('Use PNG or JPEG.')
-    return subprocess.run(['tesseract','stdin','stdout','--psm','6'],input=data,capture_output=True,timeout=15,check=True).stdout.decode()
+    raw=subprocess.run(['tesseract','stdin','stdout','--psm','3'],input=data,capture_output=True,timeout=15,check=True).stdout.decode()
+    return clean_ocr(raw)
 
 class Handler(BaseHTTPRequestHandler):
     def send(self,data,typ='application/json',code=200):

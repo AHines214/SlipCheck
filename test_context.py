@@ -52,6 +52,31 @@ class Context(unittest.TestCase):
     def test_nfl_prop(self):
         m=dict(ticker='KXNFLPASSYDS-26DEC19SEAPHI-SEASDARNOLD14-200',yes_sub_title='Sam Darnold: 200+',floor_strike=199.5)
         self.assertEqual(players.prop(self.db,m,'yes',TODAY)['player']['field'],'passyd')
+    def test_manual_nfl_and_ocr_cleanup(self):
+        text='C.J. Stroud over 219.5 pass yards\nTank Bigsby under 68.5 rush + rec yards\nJawhar Jordan under 10.5 rush attempts'
+        r=app.analyze(self.db,dict(day='2026-12-24',text=text,confirmed=True))
+        self.assertEqual(len(r['legs']),3)
+        self.assertEqual(r['legs'][0]['league'],'NFL')
+        self.assertEqual(r['legs'][0]['games'],50)
+        self.assertEqual(r['legs'][1]['stat'],'rush + rec yards')
+        self.assertGreaterEqual(r['legs'][1]['games'],20)
+        self.assertLessEqual(r['legs'][1]['games'],50)
+        self.assertIn('games',r['legs'][2])
+        self.assertEqual(r['status'],'insufficient_data')
+        cleaned=app.clean_ocr('8 Picks\nTexans vs Eagles + 7:15pm\nC.J. Stroud\nOver 219.5 Pass Yards\nTank Bigsby\nUnder 68.5 Rush + Rec Yards\n')
+        self.assertEqual(cleaned,'C.J. Stroud Over 219.5 Pass Yards\nTank Bigsby Under 68.5 Rush + Rec Yards')
+    def test_manual_nba_other_stats(self):
+        r=app.analyze(self.db,dict(day='2026-12-24',text='Desmond Bane over 19.5 points',confirmed=True))
+        self.assertEqual(r['legs'][0]['league'],'NBA')
+        self.assertEqual(r['legs'][0]['stat'],'points')
+        self.assertEqual(r['legs'][0]['games'],50)
+    def test_partial_skip_unsupported_legs(self):
+        text='C.J. Stroud over 219.5 pass yards\nC.J. Stroud over 1.5 pass tds'
+        r=app.analyze(self.db,dict(day='2026-12-24',text=text,confirmed=True))
+        self.assertEqual(r['status'],'needs_details')
+        self.assertEqual(len(r['legs']),1)
+        self.assertEqual(r['skipped'],['C.J. Stroud over 1.5 pass tds'])
+        self.assertIsNone(r['all_hit_rate'])
     def test_roster(self):
         self.assertTrue(len(self.nfl['teams'][0]['players'])>=30)
         self.assertTrue(all(x['games']<=5 for x in self.nba['teams'][1]['players']))
