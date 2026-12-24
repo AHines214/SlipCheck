@@ -75,7 +75,8 @@ STAT_RE='|'.join(re.escape(k) for k in sorted(STATS,key=len,reverse=True))
 SIDE_MAP={'over':'over','higher':'over','more':'over','o':'over','under':'under','lower':'under','less':'under','u':'under'}
 LEG_RE=re.compile(rf"^(?:(yes|no)\s*[·•:\-]\s*)?([\w .’'\-]+?)(?:\s*\([A-Z]{{2,4}}\))?\s*[:·•\-]?\s+(?:(over|under|higher|lower|more|less|o|u)\s+(\d{{1,3}}\.5)|(\d{{1,3}})\+)\s+({STAT_RE})(?:\s+(?:full\s+game|game|\d+(?:\.\d+)?%|[+-]\d{{3,4}}|@\s*\d+\.\d+|\$\d+(?:\.\d+)?))*$",re.I)
 MATCHUP_RE=re.compile(r'^[A-Za-z0-9.\s]+?\s+(?:vs\.?|@|at)\s+[A-Za-z0-9.\s]+$',re.I)
-NOISE_RE=re.compile(r'^(?:\d+(?:\.\d+)?%|[+-]\d{3,4}|\$\d+(?:\.\d+)?|[\W_]+|\d+\s+picks?|power\s+play|flex\s+play|payout.*|to\s+win.*|entry.*)$',re.I)
+NOISE_RE=re.compile(r'^(?:\d+(?:\.\d+)?%|[+-]\d{3,4}|\$\d+(?:\.\d+)?|[\W_]+|\d{1,2}:\d{2}(?:\s*[ap]m)?|\d+\s+picks?|x\s*combo|combo|sgp|same\s+game|safari|chrome|lte|5g|wifi|done|share|edit|copy|cancel|search|return|filter|more|open|settled|cash\s*out|slip|bet\s*slip|power\s+play|flex\s+play|payout.*|to\s+win.*|entry.*|[a-zA-Z]{1,3})$',re.I)
+LOOKS_LIKE_LEG=re.compile(r'(?:\d+\.5|\d+\+|\b(?:over|under|higher|lower|more|less)\b)',re.I)
 
 def normalize_lines(raw):
     """Pair multi-line sportsbook pastes and strip bullets/odds noise while preserving unknown lines."""
@@ -154,7 +155,9 @@ def analyze(db,q):
         legs=[]; skipped=[]
         for s in lines:
             try: legs.append((*parse(s),parse_market_prob(s)))
-            except ValueError: skipped.append(s.strip())
+            except ValueError:
+                st=s.strip()
+                if LOOKS_LIKE_LEG.search(st): skipped.append(st)
         if not legs:
             raise ValueError('No supported legs found. Unrecognized: '+', '.join(skipped)+'. Supported formats: "Player over 219.5 pass yards", "Player: 200+ passing yards", or "Player more 2.5 threes".')
     except ValueError as e: return dict(status='needs_details',summary=str(e))

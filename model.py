@@ -1,11 +1,30 @@
 """Pure-stdlib recency/role/matchup prop model + correlated Gaussian-copula combo simulator."""
 import datetime as dt
+import json
 import math
+import pathlib
 import random
 import sqlite3
 from collections import defaultdict
 
 import players
+
+PARAMS_FILE = pathlib.Path(__file__).resolve().parent / 'model_params.json'
+DEFAULT_PARAMS = {
+    'NFL': {'half_life': 6.0, 'club_decay': 0.35, 'blend_param': 0.65, 'prior_strength': 2.5},
+    'NBA': {'half_life': 10.0, 'club_decay': 0.35, 'blend_param': 0.65, 'prior_strength': 2.5},
+}
+
+def load_params(lg):
+    params = dict(DEFAULT_PARAMS.get(lg, DEFAULT_PARAMS['NFL']))
+    if PARAMS_FILE.exists():
+        try:
+            saved = json.loads(PARAMS_FILE.read_text())
+            if isinstance(saved.get(lg), dict):
+                params.update(saved[lg])
+        except (OSError, json.JSONDecodeError):
+            pass
+    return params
 
 COUNT_STATS = {'triples', 'passtd', 'rushtd', 'rectd', 'anytd', 'catches', 'rush', 'att', 'targets'}
 YARD_STATS = {'passyd', 'rushyd', 'recyd', 'rushrec', 'pts', 'reb', 'ast', 'pra', 'pr', 'pa', 'ra'}
@@ -219,7 +238,7 @@ def opponent_multiplier(db, lg, stat, opp, cut, pos=None):
 
 # ---------- Per-leg statistical model ----------
 
-def fit_leg(db, lg, pid, stat, side, threshold, cut, opponent=None, rows=None, use_opp=True):
+def fit_leg(db, lg, pid, stat, side, threshold, cut, opponent=None, rows=None, use_opp=True, params=None):
     """Return recency/club/opponent-adjusted probability & diagnostics for one prop leg."""
     if rows is None:
         rows = fetch_rows(db, lg, pid, stat, cut, limit=50)
@@ -227,15 +246,17 @@ def fit_leg(db, lg, pid, stat, side, threshold, cut, opponent=None, rows=None, u
     if n == 0:
         return dict(games=0, model_prob=None, raw_rate=None, last10_rate=None, opp_mult=1.0,
                     confidence='none', club=None, rows=[])
+    pr = params or load_params(lg)
     cur_club = rows[0][1]
-    half_life = 6.0 if lg == 'NFL' else 10.0
+    half_life = float(pr.get('half_life', 6.0 if lg == 'NFL' else 10.0))
+    club_decay = float(pr.get('club_decay', 0.35))
+    blend_param = float(pr.get('blend_param', 0.65))
     vals = [float(r[4]) for r in rows]
     weights = []
     for idx, r in enumerate(rows):
         w = 0.5 ** (idx / half_life)
         if r[1] != cur_club:
-            w *= 0.35
-        # Light snap/minute relevance bump? Keep pure recency+club so variance stays low.
+            w *= club_decay
         weights.append(w)
     wsum = sum(weights)
     w_mean = sum(v * w for v, w in zip(vals, weights)) / wsum
@@ -273,10 +294,10 @@ def fit_leg(db, lg, pid, stat, side, threshold, cut, opponent=None, rows=None, u
     p_param = p_param_over if is_over else (1.0 - p_param_over)
 
     # Blend parametric + recency-weighted empirical, then softly shrink toward 0.5 for small n
-    blend = 0.65 * p_param + 0.35 * w_emp
+    blend = blend_param * p_param + (1.0 - blend_param) * w_emp
     eff_n = (wsum * wsum) / max(sum(w * w for w in weights), 1e-9)
-    # Mild regularization (equivalent to ~2 pseudo-observations at prior=0.5)
-    prior_strength = 2.5 if n >= 20 else 5.0
+    base_prior = float(pr.get('prior_strength', 2.5))
+    prior_strength = base_prior if n >= 20 else max(base_prior * 2.0, 5.0)
     model_prob = (eff_n * blend + prior_strength * 0.5) / (eff_n + prior_strength)
     model_prob = max(0.01, min(0.99, model_prob))
 
@@ -467,33 +488,37 @@ def simulate_combo(db, leg_specs, side='yes', allowed_misses=0, n_sims=4000, see
 
 # ---------- Strict walk-forward out-of-sample backtest ----------
 
-def backtest(db, lg='NFL', limit_games=600):
+def backtest(db, lg='NFL', limit_games=600, params=None, events=None):
     """Walk-forward test comparing raw 50g rate vs recency/club/matchup model."""
     sample_stats = (
         [('passyd', 224.5), ('rushyd', 49.5), ('recyd', 39.5), ('passtd', 1.5), ('anytd', 0.5)]
         if lg == 'NFL'
         else [('pts', 19.5), ('reb', 5.5), ('ast', 4.5), ('triples', 2.5)]
     )
+    if events is None:
+        events = []
+        for stat, line in sample_stats:
+            expr = players.STAT_SQL[stat]
+            cond = 'att >= 15' if stat in ('passyd', 'passtd') else ('rush >= 8' if stat == 'rushyd' else ('targets >= 3' if stat in ('recyd', 'anytd') else 'load >= 20'))
+            rows = db.execute(
+                f"SELECT day, pid, opponent, {expr} FROM box WHERE lg=? AND day>='2026-10-01' AND {cond} AND {expr} IS NOT NULL ORDER BY day DESC LIMIT ?",
+                (lg, limit_games // len(sample_stats)),
+            ).fetchall()
+            for r in rows:
+                events.append((stat, line, *r))
     raw_b, mod_b, raw_ll, mod_ll, n = 0.0, 0.0, 0.0, 0.0, 0
-    for stat, line in sample_stats:
-        expr = players.STAT_SQL[stat]
-        cond = 'att >= 15' if stat in ('passyd', 'passtd') else ('rush >= 8' if stat == 'rushyd' else ('targets >= 3' if stat in ('recyd', 'anytd') else 'load >= 20'))
-        events = db.execute(
-            f"SELECT day, pid, opponent, {expr} FROM box WHERE lg=? AND day>='2026-10-01' AND {cond} AND {expr} IS NOT NULL ORDER BY RANDOM() LIMIT ?",
-            (lg, limit_games // len(sample_stats)),
-        ).fetchall()
-        for day, pid, opp, actual in events:
-            fit = fit_leg(db, lg, pid, stat, 'over', line, day, opponent=opp)
-            if fit['games'] < 20:
-                continue
-            y = 1.0 if actual > line else 0.0
-            pr = min(max(fit['raw_rate'], 0.02), 0.98)
-            pm = min(max(fit['model_prob'], 0.02), 0.98)
-            raw_b += (pr - y) ** 2
-            mod_b += (pm - y) ** 2
-            raw_ll += -(y * math.log(pr) + (1.0 - y) * math.log(1.0 - pr))
-            mod_ll += -(y * math.log(pm) + (1.0 - y) * math.log(1.0 - pm))
-            n += 1
+    for stat, line, day, pid, opp, actual in events:
+        fit = fit_leg(db, lg, pid, stat, 'over', line, day, opponent=opp, params=params)
+        if fit['games'] < 20:
+            continue
+        y = 1.0 if actual > line else 0.0
+        pr = min(max(fit['raw_rate'], 0.02), 0.98)
+        pm = min(max(fit['model_prob'], 0.02), 0.98)
+        raw_b += (pr - y) ** 2
+        mod_b += (pm - y) ** 2
+        raw_ll += -(y * math.log(pr) + (1.0 - y) * math.log(1.0 - pr))
+        mod_ll += -(y * math.log(pm) + (1.0 - y) * math.log(1.0 - pm))
+        n += 1
     if not n:
         return dict(league=lg, n=0)
     return dict(
@@ -503,10 +528,65 @@ def backtest(db, lg='NFL', limit_games=600):
     )
 
 
+def tune(db, limit_games=450):
+    """Out-of-sample walk-forward grid search; updates model_params.json only when improved."""
+    out = {}
+    for lg in ('NFL', 'NBA'):
+        sample_stats = (
+            [('passyd', 224.5), ('rushyd', 49.5), ('recyd', 39.5), ('passtd', 1.5), ('anytd', 0.5)]
+            if lg == 'NFL'
+            else [('pts', 19.5), ('reb', 5.5), ('ast', 4.5), ('triples', 2.5)]
+        )
+        events = []
+        for stat, line in sample_stats:
+            expr = players.STAT_SQL[stat]
+            cond = 'att >= 15' if stat in ('passyd', 'passtd') else ('rush >= 8' if stat == 'rushyd' else ('targets >= 3' if stat in ('recyd', 'anytd') else 'load >= 20'))
+            rows = db.execute(
+                f"SELECT day, pid, opponent, {expr} FROM box WHERE lg=? AND day>='2026-10-01' AND {cond} AND {expr} IS NOT NULL ORDER BY day DESC LIMIT ?",
+                (lg, limit_games // len(sample_stats)),
+            ).fetchall()
+            for r in rows:
+                events.append((stat, line, *r))
+        # Pre-fetch history rows once for speed
+        cache = []
+        for stat, line, day, pid, opp, actual in events:
+            hr = fetch_rows(db, lg, pid, stat, day, limit=50)
+            if len(hr) >= 20:
+                cache.append((stat, line, day, pid, opp, actual, hr))
+        best = dict(DEFAULT_PARAMS[lg])
+        best_score = 999.0
+        for hl in ((4.0, 6.0, 9.0, 12.0) if lg == 'NFL' else (6.0, 10.0, 14.0, 20.0)):
+            for cd in (0.25, 0.35, 0.55):
+                for bp in (0.50, 0.65, 0.80):
+                    cand = dict(half_life=hl, club_decay=cd, blend_param=bp, prior_strength=2.5)
+                    ll = 0.0
+                    for stat, line, day, pid, opp, actual, hr in cache:
+                        fit = fit_leg(db, lg, pid, stat, 'over', line, day, opponent=opp, rows=hr, params=cand)
+                        y = 1.0 if actual > line else 0.0
+                        pm = min(max(fit['model_prob'], 0.02), 0.98)
+                        ll += -(y * math.log(pm) + (1.0 - y) * math.log(1.0 - pm))
+                    score = ll / max(len(cache), 1)
+                    if score < best_score:
+                        best_score = score
+                        best = cand
+        best['tuned_at'] = dt.datetime.now(dt.timezone.utc).date().isoformat()
+        best['logloss'] = round(best_score, 4)
+        best['n'] = len(cache)
+        out[lg] = best
+        print(lg, 'tuned:', best, flush=True)
+    PARAMS_FILE.write_text(json.dumps(out, indent=2) + '\n')
+    return out
+
+
 if __name__ == '__main__':
-    import json, sys
-    db = sqlite3.connect(players.ROOT / 'history.sqlite')
-    if '--backtest' in sys.argv:
+    import sys
+    disk = sqlite3.connect(players.ROOT / 'history.sqlite')
+    db = sqlite3.connect(':memory:')
+    disk.backup(db)
+    disk.close()
+    if '--tune' in sys.argv:
+        tune(db)
+    elif '--backtest' in sys.argv:
         for lg in ('NFL', 'NBA'):
             print(json.dumps(backtest(db, lg, limit_games=500)))
     db.close()

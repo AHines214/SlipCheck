@@ -292,8 +292,6 @@ if(drop){
   drop.addEventListener('drop',e=>{const f=[...(e.dataTransfer?.files||[])].find(x=>x.type.startsWith('image/')||/\.(heic|heif)$/i.test(x.name));if(f)readImage(f)});
 }
 api('/database').then(r=>{
-  const sum=(a,key)=>a.reduce((s,v)=>s+v[key],0).toLocaleString();
-  $('#totals').textContent=sum(r.games,'games')+' games · '+sum(r.boxes,'lines')+' player records';
   const area=$('#audit');
   table(area,['Season','Finals','Player rows','Teams covered¹','Last box'],r.games.map(g=>{
     const x=r.boxes.find(b=>b.league===g.league&&b.season===g.season);
@@ -301,7 +299,7 @@ api('/database').then(r=>{
   }));
   el(area,'p','¹ Team games with at least one player row. Season labels use the starting year. Regular season only.');
   for(const [l,a,b] of r.injuries)el(area,'p',l+' public availability summaries • '+a+' to '+b+'. Gaps are possible.')
-}).catch(()=>{$('#totals').textContent='Coverage unavailable'});
+}).catch(()=>{});
 api('/screen.json').then(r=>{
   const area=$('#screen');el(area,'p','Exploratory tests only. Each candidate is added separately to a season win-rate baseline. Lower validation scores are better. No automatic changes to ticket estimates.');
   for(const [league,x] of Object.entries(r)){

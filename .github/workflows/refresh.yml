@@ -1,0 +1,70 @@
+name: Auto-refresh SlipCheck DB & auto-tune model
+
+on:
+  schedule:
+    # Runs after early, afternoon, prime-time, late West Coast games & morning injury drops (UTC)
+    - cron: '0 2,5,8,14,20,23 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: slipcheck-refresh
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Bootstrap & refresh live scores, player logs, TDs, and injuries
+        run: |
+          python3 -c "import players; players.bootstrap()"
+          python3 app.py --refresh
+
+      - name: Weekly walk-forward model auto-tuning (Sundays 14 UTC or manual)
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || { [ "$(date -u +%u)" = "7" ] && [ "$(date -u +%H)" -ge 13 ] && [ "$(date -u +%H)" -le 15 ]; }; then
+            python3 model.py --tune
+          fi
+
+      - name: Repack pack.db.xz from updated history.sqlite
+        run: |
+          python3 - <<'PY'
+          import lzma, pathlib, shutil, sqlite3, tempfile
+          repo = pathlib.Path('.')
+          with tempfile.TemporaryDirectory() as td:
+              snap = pathlib.Path(td) / 'seed.sqlite'
+              con = sqlite3.connect(repo / 'history.sqlite')
+              con.execute(f"VACUUM INTO '{snap}'")
+              con.close()
+              chk = sqlite3.connect(snap)
+              assert chk.execute('PRAGMA quick_check').fetchone() == ('ok',)
+              chk.execute('DELETE FROM games')
+              chk.commit()
+              chk.close()
+              tmp_xz = pathlib.Path(td) / 'pack.db.xz'
+              with snap.open('rb') as src, lzma.open(tmp_xz, 'wb', preset=6) as dst:
+                  shutil.copyfileobj(src, dst)
+              shutil.move(str(tmp_xz), str(repo / 'pack.db.xz'))
+          print('pack.db.xz size:', round((repo / 'pack.db.xz').stat().st_size / 1e6, 2), 'MB')
+          PY
+
+      - name: Commit & push if database or model weights changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add pack.db.xz
+          [ -f model_params.json ] && git add model_params.json || true
+          if git diff --cached --quiet; then
+            echo "No new games or model changes."
+          else
+            git commit -m "Auto-refresh post-game DB & tuned weights ($(date -u '+%Y-%m-%d %H:%M UTC'))"
+            git push
+          fi

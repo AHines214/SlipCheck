@@ -1,0 +1,20 @@
+{
+  "NFL": {
+    "half_life": 12.0,
+    "club_decay": 0.25,
+    "blend_param": 0.8,
+    "prior_strength": 2.5,
+    "tuned_at": "2026-12-24",
+    "logloss": 0.6919,
+    "n": 362
+  },
+  "NBA": {
+    "half_life": 14.0,
+    "club_decay": 0.55,
+    "blend_param": 0.8,
+    "prior_strength": 2.5,
+    "tuned_at": "2026-12-24",
+    "logloss": 0.443,
+    "n": 440
+  }
+}
