@@ -71,12 +71,23 @@ class Context(unittest.TestCase):
         self.assertEqual(r['legs'][0]['stat'],'points')
         self.assertEqual(r['legs'][0]['games'],50)
     def test_partial_skip_unsupported_legs(self):
-        text='C.J. Stroud over 219.5 pass yards\nC.J. Stroud over 1.5 pass tds'
+        text='C.J. Stroud over 219.5 pass yards\nAJDillon under 7.5 longest rush'
         r=app.analyze(self.db,dict(day='2026-12-24',text=text,confirmed=True))
         self.assertEqual(r['status'],'needs_details')
         self.assertEqual(len(r['legs']),1)
-        self.assertEqual(r['skipped'],['C.J. Stroud over 1.5 pass tds'])
+        self.assertEqual(r['skipped'],['AJDillon under 7.5 longest rush'])
         self.assertIsNone(r['all_hit_rate'])
+    def test_nfl_tds(self):
+        r=app.analyze(self.db,dict(day='2026-12-24',text='C.J. Stroud over 1.5 pass TDs\nWoody Marks over 0.5 anytime TD',confirmed=True))
+        self.assertEqual(len(r['legs']),2)
+        self.assertEqual(r['legs'][0]['stat'],'pass TDs')
+        self.assertEqual(r['legs'][0]['games'],50)
+        self.assertEqual(r['legs'][1]['stat'],'anytime TD')
+        self.assertGreaterEqual(r['legs'][1]['games'],20)
+        m1=dict(ticker='KXNFLPASSTDS-26DEC24HOUPHI-HOUCSTROUD7-2',yes_sub_title='C.J. Stroud: 2+',floor_strike=1.5)
+        m2=dict(ticker='KXNFLTD-26DEC24HOUPHI-HOUWMARKS4-1',yes_sub_title='Woody Marks: 1+',floor_strike=0.5)
+        self.assertEqual(players.prop(self.db,m1,'yes',dt.date(2026,12,24))['player']['field'],'passtd')
+        self.assertEqual(players.prop(self.db,m2,'yes',dt.date(2026,12,24))['player']['field'],'anytd')
     def test_roster(self):
         self.assertTrue(len(self.nfl['teams'][0]['players'])>=30)
         self.assertTrue(all(x['games']<=5 for x in self.nba['teams'][1]['players']))

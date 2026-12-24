@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS box(
  lg TEXT, day TEXT, club TEXT, opponent TEXT, pid TEXT, name TEXT, lookup TEXT, pos TEXT,
  load INT, pts INT, reb INT, ast INT, triples INT, tpa INT, fga INT, fta INT, tov INT, oreb INT, starter INT,
  passyd INT, rushyd INT, recyd INT, catches INT, att INT, rush INT, targets INT, offensive INT, defensive INT,
+ passtd INT, rushtd INT, rectd INT,
  PRIMARY KEY(lg,day,club,pid)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS by_team ON box(lg,club,day);
 CREATE INDEX IF NOT EXISTS by_name ON box(lg,lookup,day);
@@ -35,7 +36,7 @@ def nba(rows,valid):
         name=r['athlete_display_name']
         stats=numbers(r,'minutes points rebounds assists three_point_field_goals_made three_point_field_goals_attempted field_goals_attempted free_throws_attempted turnovers offensive_rebounds')
         if not name or not r['athlete_id'] or None in stats[:6] or stats[4]>stats[5]:continue
-        yield ['NBA',d,t,o,r['athlete_id'],name,norm(name),r['athlete_position_abbreviation'],*stats,int(r['starter'].lower()=='true'),*([None]*9)]
+        yield ['NBA',d,t,o,r['athlete_id'],name,norm(name),r['athlete_position_abbreviation'],*stats,int(r['starter'].lower()=='true'),*([None]*12)]
 
 def nfl(snaps,stats,days):
     byid={(r['week'],r['team'],r['player_id']):r for r in stats if r['season_type']=='REG'}
@@ -48,7 +49,8 @@ def nfl(snaps,stats,days):
         name=s.get('player_display_name') or r['player']
         if not name or not pid:continue
         stats=numbers(s,'passing_yards rushing_yards receiving_yards receptions attempts carries targets')
-        yield ['NFL',days[r['game_id']],history.team('NFL',r['team']),history.team('NFL',r['opponent']),pid,name,norm(name),r['position'],off+de+st,*([None]*10),*stats,off,de]
+        tds=numbers(s,'passing_tds rushing_tds receiving_tds')
+        yield ['NFL',days[r['game_id']],history.team('NFL',r['team']),history.team('NFL',r['opponent']),pid,name,norm(name),r['position'],off+de+st,*([None]*10),*stats,off,de,*tds]
 
 def fixtures(lg,rows,valid):
     for r in rows:
@@ -78,9 +80,10 @@ def load_season(db,lg,year,source,boxes,snaps=None):
     if not records:raise ValueError('Empty player feed')
     if any(tuple(r[1:4]) not in valid for r in records):raise ValueError('Player team mismatch')
     if len({(r[1],r[2],r[4]) for r in records})!=len(records):raise ValueError('Duplicate player game')
+    migrate(db)
     with db:
         db.executemany('INSERT OR REPLACE INTO schedule VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',schedule)
-        db.executemany('INSERT OR REPLACE INTO box VALUES('+','.join('?'*28)+')',records)
+        db.executemany('INSERT OR REPLACE INTO box VALUES('+','.join('?'*31)+')',records)
     print(lg,year,len(records),'player lines •',len({tuple(r[1:4]) for r in records}),'of',len(valid),'team games',flush=True)
 
 def fetch(url):
@@ -114,10 +117,19 @@ def prior(db,name,cut):
     if not pid:return []
     return db.execute("SELECT day,load,tpa,triples FROM box WHERE lg='NBA' AND pid=? AND day<? ORDER BY day DESC LIMIT 50",(pid,cut)).fetchall()
 
+def migrate(db):
+    cols={r[1] for r in db.execute('PRAGMA table_info(box)')}
+    if not cols:return
+    with db:
+        for col in ('passtd','rushtd','rectd'):
+            if col not in cols:db.execute(f'ALTER TABLE box ADD COLUMN {col} INT')
+
 STAT_SQL={'pts':'pts','reb':'reb','ast':'ast','triples':'triples',
           'passyd':'passyd','rushyd':'rushyd','recyd':'recyd','catches':'catches',
           'att':'att','rush':'rush','targets':'targets',
-          'rushrec':'CASE WHEN rushyd IS NOT NULL AND recyd IS NOT NULL THEN rushyd+recyd END'}
+          'rushrec':'CASE WHEN rushyd IS NOT NULL AND recyd IS NOT NULL THEN rushyd+recyd END',
+          'passtd':'passtd','rushtd':'rushtd','rectd':'rectd',
+          'anytd':'CASE WHEN rushtd IS NOT NULL AND rectd IS NOT NULL THEN rushtd+rectd END'}
 
 def prior_stat(db,lg,name,stat,cut):
     if lg not in ('NBA','NFL') or stat not in STAT_SQL or not active(db):return []
@@ -128,9 +140,14 @@ def prior_stat(db,lg,name,stat,cut):
     return [r for r in rows if r[2] is not None]
 
 def game_log(db,lg,pid,cut):
-    cols='day,club,opponent,load,pts,reb,ast,triples,tpa' if lg=='NBA' else 'day,club,opponent,load,passyd,rushyd,recyd,catches'
+    if lg=='NBA':
+        cols='day,club,opponent,load,pts,reb,ast,triples,tpa'
+        names=cols.split(',')
+    else:
+        cols='day,club,opponent,load,passyd,rushyd,recyd,catches,passtd,rushtd,rectd,CASE WHEN rushtd IS NOT NULL AND rectd IS NOT NULL THEN rushtd+rectd END AS anytd'
+        names=['day','club','opponent','load','passyd','rushyd','recyd','catches','passtd','rushtd','rectd','anytd']
     rows=db.execute(f'SELECT {cols} FROM box WHERE lg=? AND pid=? AND day<? ORDER BY day DESC LIMIT 50',(lg,pid,cut))
-    return [dict(zip(cols.split(','),r)) for r in rows]
+    return [dict(zip(names,r)) for r in rows]
 
 def audit(db):
     return [dict(league=l,season=y,lines=n,athletes=c,first=f,last=t,team_games=k,expected=m*2)
@@ -162,10 +179,12 @@ def bootstrap():
                 if not dest.exists():os.rename(target,dest)
     with sqlite3.connect(dest) as db:
         if not active(db):raise RuntimeError('Please extract into a fresh folder. Keep the older release separate.')
+        migrate(db)
     db.close()
 
 PROPS={'NBA3PT':'triples','NBAPTS':'pts','NBAREB':'reb','NBAAST':'ast',
-       'NFLPASSYDS':'passyd','NFLRUSHYDS':'rushyd','NFLRSHYDS':'rushyd','NFLRECYDS':'recyd','NFLREC':'catches'}
+       'NFLPASSYDS':'passyd','NFLRUSHYDS':'rushyd','NFLRSHYDS':'rushyd','NFLRECYDS':'recyd','NFLREC':'catches',
+       'NFLPASSTDS':'passtd','NFLTD':'anytd'}
 def prop(db,m,side,today=None):
     """Require exact athlete and threshold matches and handle missing stat lines explicitly."""
     import re

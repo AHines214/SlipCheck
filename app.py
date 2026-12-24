@@ -45,6 +45,15 @@ STATS={
     'rush attempts':('NFL','rush','rush attempts'),'rushing attempts':('NFL','rush','rush attempts'),
     'rush att':('NFL','rush','rush attempts'),'carries':('NFL','rush','rush attempts'),
     'targets':('NFL','targets','targets'),'tgt':('NFL','targets','targets'),
+    'pass tds':('NFL','passtd','pass TDs'),'passing tds':('NFL','passtd','pass TDs'),
+    'pass touchdowns':('NFL','passtd','pass TDs'),'passing touchdowns':('NFL','passtd','pass TDs'),
+    'rush tds':('NFL','rushtd','rush TDs'),'rushing tds':('NFL','rushtd','rush TDs'),
+    'rush touchdowns':('NFL','rushtd','rush TDs'),'rushing touchdowns':('NFL','rushtd','rush TDs'),
+    'receiving tds':('NFL','rectd','receiving TDs'),'rec tds':('NFL','rectd','receiving TDs'),
+    'receiving touchdowns':('NFL','rectd','receiving TDs'),'rec touchdowns':('NFL','rectd','receiving TDs'),
+    'anytime td':('NFL','anytd','anytime TD'),'anytime tds':('NFL','anytd','anytime TD'),
+    'anytime touchdown':('NFL','anytd','anytime TD'),'touchdowns':('NFL','anytd','anytime TD'),
+    'touchdown':('NFL','anytd','anytime TD'),'tds':('NFL','anytd','anytime TD'),'td':('NFL','anytd','anytime TD'),
 }
 STAT_RE='|'.join(re.escape(k) for k in sorted(STATS,key=len,reverse=True))
 LEG_RE=re.compile(rf"([\w .’'\-]+?)\s+(?:(over|under)\s+(\d{{1,3}}\.5)|(\d{{1,3}})\+)\s+({STAT_RE})",re.I)
