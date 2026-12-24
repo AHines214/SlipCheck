@@ -239,8 +239,8 @@ async function shrinkImage(file){
   }catch{return file}
 }
 let serial=0;
-async function run(choice={},sample=false){
-  const text=input.value.trim();
+async function run(choice={},sample=false,overrideText=null){
+  const text=(overrideText??input.value).trim();
   if(!sample&&!text){msg.textContent='Paste a link, slip text, or screenshot first.';return}
   const id=++serial;out.replaceChildren();msg.textContent='';
   setBusy(true,'Checking Slip',isSingleUrl(text)?'Fetching market details & running model…':'Running correlated model…');
@@ -263,9 +263,9 @@ async function readImage(file){
     const data=await res.json();
     if(id!==serial)return;
     if(!res.ok||!data.text){msg.textContent=data.summary||'Could not read text from that image. Try cropping closer to the picks.';return}
-    input.value=data.text;
-    input.rows=Math.min(12,Math.max(3,data.text.split('\n').length+1));
-    await run();
+    input.value='';
+    input.rows=3;
+    await run({},false,data.text);
   }catch{if(id===serial)msg.textContent='Screenshot read failed or timed out. Try cropping closer to the picks.'}
   finally{if(id===serial)setBusy(false)}
 }
