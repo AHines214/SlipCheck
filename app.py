@@ -159,7 +159,8 @@ def analyze(db,q):
                 st=s.strip()
                 if LOOKS_LIKE_LEG.search(st): skipped.append(st)
         if not legs:
-            raise ValueError('No supported legs found. Unrecognized: '+', '.join(skipped)+'. Supported formats: "Player over 219.5 pass yards", "Player: 200+ passing yards", or "Player more 2.5 threes".')
+            detail=(': '+', '.join(skipped)) if skipped else ''
+            raise ValueError('No supported legs found'+detail+'.')
     except ValueError as e: return dict(status='needs_details',summary=str(e))
     reports=[]; joint=None; specs=[]
     active_db=players.active(db)
@@ -253,17 +254,25 @@ def replay(db):
         log_loss=sum(x for _,x in scores)/len(scores) if scores else None)
 
 def clean_ocr(text):
-    """Pair sportsbook 'Player\\nOver/Higher/More X.5 Stat' lines while preserving unrecognized legs."""
-    prop_re=re.compile(r'^(?:(?:over|under|higher|lower|more|less)\s+\d{1,3}(?:\.\d+)?|\d{1,3}\+)\s+[a-z].*$',re.I)
-    name_re=re.compile(r"^(?:[A-Z][\w.’'\-]*(?:\s+[A-Z][\w.’'\-]*){1,3}|[A-Z]{2,}[a-z][\w.’'\-]*)$")
+    """Preserve single-line legs (incl. Yes/No · Player: X+ stat) and pair 2-line sportsbook rows."""
+    prop_re=re.compile(r'^(?:(?:over|under|higher|lower|more|less|o|u)\s+\d{1,3}(?:\.\d+)?|\d{1,3}\+)\s+[a-z].*$',re.I)
+    name_re=re.compile(r"^(?:(?:yes|no)\s*[·•:\-]\s*)?(?:[A-Z][\w.’'\-]*(?:\s+[A-Z][\w.’'\-]*){1,3}|[A-Z]{2,}[a-z][\w.’'\-]*):?$",re.I)
+    single_leg_re=re.compile(r'^(?:(?:yes|no)\s*[·•:\-]\s*)?[\w .’\'\-]+:?\s+(?:(?:over|under|higher|lower|more|less|o|u)\s+\d{1,3}(?:\.\d+)?|\d{1,3}\+)\s+[a-z]',re.I)
     out=[]; pending=None
     for raw in text.splitlines():
         s=raw.strip().strip('.,;:')
         if not s: continue
-        if re.search(r'\b(picks?|vs\.?|@|\$\d+|power play|flex play|entry|to win|payout)\b',s,re.I): continue
+        if NOISE_RE.fullmatch(s): continue
+        if MATCHUP_RE.fullmatch(s) and not re.search(r'\d',s): continue
+        if re.search(r'\b(picks?|power play|flex play|entry|to win|payout)\b',s,re.I): continue
+        # Keep complete single-line legs intact immediately (never drop Kalshi/DK/FD single-line OCR!)
+        if LEG_RE.fullmatch(re.sub(r'\s+',' ',s)) or single_leg_re.match(s):
+            if pending: pending=None
+            out.append(s)
+            continue
         s_prop=re.sub(r'^[^\w]+|(?:^[a-z]{1,2}\s+(?=(?:over|under|higher|lower|more|less)\b))','',s,flags=re.I).strip()
         if pending and prop_re.match(s_prop):
-            out.append(pending+' '+s_prop)
+            out.append(pending.rstrip(':')+' '+s_prop)
             pending=None
             continue
         if pending:
