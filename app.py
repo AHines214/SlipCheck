@@ -270,11 +270,27 @@ def clean_ocr(text):
     return '\n'.join(out) if out else text.strip()
 
 def ocr(data):
+    import tempfile
     is_png=data.startswith(b'\x89PNG\r\n\x1a\n')
     is_jpg=data.startswith(b'\xff\xd8\xff')
     is_webp=len(data)>12 and data[:4]==b'RIFF' and data[8:12]==b'WEBP'
-    if not (is_png or is_jpg or is_webp): raise ValueError('Use PNG, JPEG, or WEBP.')
-    raw=subprocess.run(['tesseract','stdin','stdout','--psm','3'],input=data,capture_output=True,timeout=15,check=True).stdout.decode()
+    is_heic=len(data)>12 and data[4:8]==b'ftyp' and data[8:12] in (b'heic',b'heix',b'hevc',b'hevx',b'mif1',b'msf1',b'heis',b'hevm')
+    if is_heic:
+        with tempfile.TemporaryDirectory() as td:
+            src=pathlib.Path(td)/'in.heic'
+            dst=pathlib.Path(td)/'out.png'
+            src.write_bytes(data)
+            try:
+                subprocess.run(['heif-convert',str(src),str(dst)],capture_output=True,timeout=20,check=True)
+            except FileNotFoundError:
+                raise ValueError('HEIC converter missing on server. Convert to PNG/JPEG or install libheif-examples.')
+            pngs=sorted(pathlib.Path(td).glob('out*.png'))
+            if not pngs:
+                raise ValueError('Could not decode that HEIC image. Try taking a fresh screenshot or saving as JPEG.')
+            data=pngs[0].read_bytes()
+    elif not (is_png or is_jpg or is_webp):
+        raise ValueError('Unsupported image format. Use PNG, JPEG, WEBP, or iPhone HEIC/HEIF.')
+    raw=subprocess.run(['tesseract','stdin','stdout','--psm','3'],input=data,capture_output=True,timeout=20,check=True).stdout.decode()
     return clean_ocr(raw)
 
 class Handler(BaseHTTPRequestHandler):
@@ -318,7 +334,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self.valid() or self.headers.get('X-Local')!='1': return self.send_error(403)
         try:
             size=int(self.headers.get('Content-Length','0'))
-            if not 0<size<=12000000: raise ValueError()
+            if not 0<size<=20000000: raise ValueError('File too large (max 20 MB).')
             body=self.rfile.read(size)
             if self.path=='/ocr': return self.send(dict(text=ocr(body)))
             if self.path in ('/context','/log','/forecast','/example'):
@@ -352,8 +368,10 @@ class Handler(BaseHTTPRequestHandler):
                     if demo: ingest(db,ROOT/'fixture.csv')
                     return self.send(analyze(db,q))
             self.send_error(404)
-        except (ValueError,OSError,subprocess.SubprocessError):
-            self.send(dict(summary='Check input. OCR requires Tesseract and a PNG/JPEG/WEBP up to 12 MB.'),code=400)
+        except ValueError as err:
+            self.send(dict(summary=str(err) or 'Check input. Supported images: PNG, JPEG, WEBP, HEIC/HEIF up to 20 MB.'),code=400)
+        except (OSError,subprocess.SubprocessError):
+            self.send(dict(summary='OCR failed while reading that image. Try PNG, JPEG, WEBP, or HEIC/HEIF up to 20 MB.'),code=400)
 
 if __name__=='__main__':
     players.bootstrap()

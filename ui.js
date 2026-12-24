@@ -258,7 +258,7 @@ if(picEl)picEl.onchange=()=>{if(picEl.files[0])readImage(picEl.files[0]);picEl.v
 if(drop){
   ['dragenter','dragover'].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.add('drag')}));
   ['dragleave','drop'].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.remove('drag')}));
-  drop.addEventListener('drop',e=>{const f=[...(e.dataTransfer?.files||[])].find(x=>x.type.startsWith('image/'));if(f)readImage(f)});
+  drop.addEventListener('drop',e=>{const f=[...(e.dataTransfer?.files||[])].find(x=>x.type.startsWith('image/')||/\.(heic|heif)$/i.test(x.name));if(f)readImage(f)});
 }
 api('/database').then(r=>{
   const sum=(a,key)=>a.reduce((s,v)=>s+v[key],0).toLocaleString();
