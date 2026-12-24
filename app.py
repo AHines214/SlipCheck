@@ -265,22 +265,22 @@ def clean_ocr(text):
         if NOISE_RE.fullmatch(s): continue
         if MATCHUP_RE.fullmatch(s) and not re.search(r'\d',s): continue
         if re.search(r'\b(picks?|power play|flex play|entry|to win|payout)\b',s,re.I): continue
-        # Keep complete single-line legs intact immediately (never drop Kalshi/DK/FD single-line OCR!)
-        if LEG_RE.fullmatch(re.sub(r'\s+',' ',s)) or single_leg_re.match(s):
+        # Strip leading icon/bullet OCR noise when a prop line or single-line leg follows
+        s_clean=re.sub(r'^[^\w]+|(?:^[a-z]{1,2}\s+(?=(?:over|under|higher|lower|more|less|yes|no)\b))','',s,flags=re.I).strip()
+        if LEG_RE.fullmatch(re.sub(r'\s+',' ',s_clean)) or single_leg_re.match(s_clean):
             if pending: pending=None
-            out.append(s)
+            out.append(s_clean)
             continue
-        s_prop=re.sub(r'^[^\w]+|(?:^[a-z]{1,2}\s+(?=(?:over|under|higher|lower|more|less)\b))','',s,flags=re.I).strip()
-        if pending and prop_re.match(s_prop):
-            out.append(pending.rstrip(':')+' '+s_prop)
+        if pending and prop_re.match(s_clean):
+            out.append(pending.rstrip(':')+' '+s_clean)
             pending=None
             continue
         if pending:
             pending=None
-        if prop_re.match(s_prop):
-            out.append(s_prop)
-        elif name_re.match(s):
-            pending=s
+        if prop_re.match(s_clean):
+            out.append(s_clean)
+        elif name_re.match(s_clean):
+            pending=s_clean
     return '\n'.join(out) if out else text.strip()
 
 def ocr(data):
