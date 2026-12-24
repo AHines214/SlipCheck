@@ -146,7 +146,8 @@ def analyze(db,q):
         if not isinstance(q,dict) or not isinstance(q.get('text'),str): raise ValueError('Supply ticket text.')
         raw=q['text'].strip()
         if urlparse(raw).scheme: raise ValueError('Link alone unverified. Import a screenshot or enter all legs.')
-        cut=date(str(q.get('day',''))).isoformat()
+        raw_day=q.get('day')
+        cut=date(str(raw_day)).isoformat() if raw_day else dt.datetime.now(dt.timezone.utc).date().isoformat()
         lines=normalize_lines(raw)
         if not 1<=len(lines)<=30: raise ValueError('Enter 1 to 30 selections.')
         if q.get('confirmed') is not True: raise ValueError('Confirm all selections, game date and rules first.')
@@ -232,7 +233,7 @@ def analyze(db,q):
             summary='Showing supported legs only. Unsupported/unrecognized lines skipped: '+' | '.join(skipped),
             legs=reports,skipped=skipped,combo=combo,all_hit_rate=None)
     return dict(status='historical_only' if all('hits' in r for r in reports) else 'insufficient_data',
-        summary='Past hit rates only. No trained prediction. Minimum 20 eligible appearances. Joint rate available only for one player in one game.',
+        summary=f'{len(reports)} leg{"s" if len(reports)!=1 else ""} analyzed.',
         legs=reports,combo=combo,all_hit_rate=round(sum(joint.values())/len(joint),4) if joint else (0 if joint is not None and len(joint)==0 else None))
 
 def replay(db):

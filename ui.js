@@ -108,7 +108,7 @@ function probTier(p){
 function renderCombo(combo){
   if(!combo)return;
   const box=el(out,'article','','combo-top');
-  el(box,'small','COMBINED SUMMARY • '+(combo.side||'yes').toUpperCase());
+  el(box,'small','SLIP OUTLOOK');
   const grid=el(box,'div','','cards');
   const pct=x=>x==null?'—':(100*x).toFixed(x<0.01?2:1)+'%';
   const oneIn=x=>x>0&&x<1?' (~1 in '+Math.max(1,Math.round(1/x)).toLocaleString()+')':'';
@@ -214,8 +214,8 @@ function render(r){
     if(m.rules||m.ticker){const d=details(card,'Market details & rules');el(d,'p',m.ticker);el(d,'p',m.rules)}
   }
 }
-const dayEl=$('#day'), picEl=$('#pic'), drop=$('#dropzone');
-if(dayEl&&!dayEl.value)dayEl.value=new Date().toISOString().slice(0,10);
+const picEl=$('#pic'), drop=$('#dropzone');
+function todayIso(){return new Date().toISOString().slice(0,10)}
 function isSingleUrl(text){return /^https:\/\/\S+$/.test(text.trim())}
 let serial=0;
 async function run(choice={},sample=false){
@@ -226,7 +226,7 @@ async function run(choice={},sample=false){
     let r;
     if(sample)r=await api('/example',{});
     else if(Object.keys(choice).length||isSingleUrl(text))r=await api('/import',{url:text,...choice});
-    else r=await api('/analyze',{text,day:dayEl?.value||new Date().toISOString().slice(0,10),confirmed:true});
+    else r=await api('/analyze',{text,day:todayIso(),confirmed:true});
     if(id===serial)render(r)
   }catch{if(id===serial)msg.textContent='The request failed. Check your server, then try again.'}
   finally{if(id===serial)$('.go').disabled=false}
