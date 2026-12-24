@@ -238,18 +238,23 @@ async function shrinkImage(file){
     return blob||file;
   }catch{return file}
 }
-let serial=0;
+let serial=0, lastUrl='';
 async function run(choice={},sample=false,overrideText=null){
-  const text=(overrideText??input.value).trim();
+  const isChoice=Object.keys(choice).length>0;
+  const text=(overrideText??(isChoice?lastUrl:input.value)).trim();
   if(!sample&&!text){msg.textContent='Paste a link, slip text, or screenshot first.';return}
+  if(!sample&&(isChoice||isSingleUrl(text)))lastUrl=text;
   const id=++serial;out.replaceChildren();msg.textContent='';
   setBusy(true,'Checking Slip',isSingleUrl(text)?'Fetching market details & running model…':'Running correlated model…');
   try{
     let r;
     if(sample)r=await api('/example',{});
-    else if(Object.keys(choice).length||isSingleUrl(text))r=await api('/import',{url:text,...choice});
+    else if(isChoice||isSingleUrl(text))r=await api('/import',{url:text,...choice});
     else r=await api('/analyze',{text,day:todayIso(),confirmed:true});
-    if(id===serial)render(r)
+    if(id===serial){
+      render(r);
+      input.value='';input.rows=3;
+    }
   }catch{if(id===serial)msg.textContent='The request failed. Check your connection and try again.'}
   finally{if(id===serial)setBusy(false)}
 }
