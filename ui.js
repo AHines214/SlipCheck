@@ -161,7 +161,8 @@ function renderSnapshot(r){
     if(p==null)info++;else if(p<0.45)bad++;else if(p<0.65)mid++;else good++;
   }
   const snap=el(out,'article','','snapshot '+st.card);
-  el(snap,'h2','Parlay Snapshot','snap-title '+st.cls);
+  const snapHdr=el(snap,'h2','Parlay Snapshot','snap-title '+st.cls);
+  el(snapHdr,'span',st.label,'badge '+st.cls);
   const row=el(snap,'div','','snap-top');
   const hero=el(row,'div','','snap-hero');
   el(hero,'strong',topP!=null?pct(topP):'—',st.cls);
@@ -172,25 +173,33 @@ function renderSnapshot(r){
   if(mid)el(counts,'span',mid+' Toss-up','badge c-mid');
   if(bad)el(counts,'span',bad+' Weak','badge c-bad');
   if(info)el(counts,'span',info+' Limited','badge c-info');
-  // Plain-English snapshot summary built directly from the parlay's legs
-  const scored=legs.map(l=>({title:shortLegTitle(l),p:l.model?.prob??l.historical_rate??null})).filter(x=>x.p!=null).sort((a,b)=>a.p-b.p);
+  // Plain-English snapshot summary explaining WHY it is weak, toss-up, or strong — naming the exact legs
+  const scored=legs.map(l=>({title:shortLegTitle(l),p:l.model?.prob??l.historical_rate??null,g:l.games??0})).filter(x=>x.p!=null).sort((a,b)=>a.p-b.p);
+  const weakLegs=scored.filter(x=>x.p<0.45);
+  const midLegs=scored.filter(x=>x.p>=0.45&&x.p<0.65);
+  const strongLegs=scored.filter(x=>x.p>=0.65).slice().reverse();
+  const fmtList=arr=>arr.slice(0,3).map(x=>`${x.title} (${(100*x.p).toFixed(0)}%)`).join(', ')+(arr.length>3?` +${arr.length-3} more`:'');
   const parts=[];
   if(legs.length===1){
     const s=scored[0];
-    if(s)parts.push(s.p>=0.65?'Strong single-leg spot.':(s.p>=0.45?'Toss-up single leg — close to a coin flip.':'Tough spot — history leans against this leg.'));
-    else parts.push('Not enough game history yet to grade this leg.');
-  }else{
-    const bits=[];
-    if(good)bits.push(`${good} strong`);
-    if(mid)bits.push(`${mid} toss-up`);
-    if(bad)bits.push(`${bad} weak`);
-    if(info)bits.push(`${info} limited data`);
-    parts.push(`${legs.length}-leg slip: ${bits.join(', ')}.`);
-    if(scored.length>=2){
-      const worst=scored[0], best=scored[scored.length-1];
-      parts.push(`Strongest: ${best.title} (${(100*best.p).toFixed(0)}%).`);
-      parts.push(`Biggest risk: ${worst.title} (${(100*worst.p).toFixed(0)}%).`);
+    if(!s)parts.push('Limited game history — too early for a confident read.');
+    else if(s.p<0.45)parts.push(`Weak because projected chance is only ${(100*s.p).toFixed(1)}%${s.g<20?' with limited history ('+s.g+'g)':''}.`);
+    else if(s.p<0.65)parts.push(`Toss-up because projected chance is ${(100*s.p).toFixed(1)}% — close to a coin flip.`);
+    else parts.push(`Strong because projected chance is ${(100*s.p).toFixed(1)}% with consistent backing.`);
+  }else if(topP!=null){
+    if(topP<0.45){
+      if(weakLegs.length)parts.push(`Weak because ${fmtList(weakLegs)} ${weakLegs.length===1?'is':'are'} dragging the slip down.`);
+      else if(midLegs.length)parts.push(`Weak overall — no single bad leg, but combining ${legs.length} legs (incl. ${fmtList(midLegs)}) multiplies the risk.`);
+      else parts.push(`Weak combined odds simply from stacking ${legs.length} legs together.`);
+    }else if(topP<0.65){
+      if(weakLegs.length)parts.push(`Toss-up because ${fmtList(weakLegs)} ${weakLegs.length===1?'pulls':'pull'} it down against ${strongLegs.length?fmtList(strongLegs):'the rest'}.`);
+      else if(midLegs.length)parts.push(`Toss-up because ${fmtList(midLegs)} keep${midLegs.length===1?'s':''} this slip near a coin flip.`);
+      else parts.push(`Toss-up overall — solid legs, lowered by combining ${legs.length} picks.`);
+    }else{
+      if(strongLegs.length)parts.push(`Strong because ${fmtList(strongLegs)} ${strongLegs.length===1?'leads':'lead'} this slip.`);
+      else parts.push(`Strong combined outlook across all ${legs.length} legs.`);
     }
+    if(info)parts.push(`${info} leg${info===1?' has':'s have'} limited game history.`);
     if(sim?.corr_lift!=null&&sim.used_legs>1){
       if(sim.corr_lift>=1.08)parts.push(`Same-game picks tend to hit together (${sim.corr_lift.toFixed(2)}× boost).`);
       else if(sim.corr_lift<=0.92)parts.push(`Some picks pull against each other (${sim.corr_lift.toFixed(2)}×).`);
@@ -306,6 +315,7 @@ function renderLegs(r){
     if(l.games<20)el(subRow,'span','Limited data ('+l.games+'g)','badge c-info');
     const right=el(head,'div','','leg-right');
     if(refP!=null)el(right,'span',(100*refP).toFixed(1)+'%','leg-pct '+tier.cls);
+    el(right,'span',tier.label,'badge '+tier.cls);
     const acts=el(right,'span','','leg-actions');
     if(l.pid&&l.col){
       button(acts,'Ladder',async()=>{
