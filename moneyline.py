@@ -153,7 +153,7 @@ def parse_team_leg(line):
     s = re.sub(r'\s+', ' ', line.strip())
     low = s.lower()
     # Must look like a moneyline/winner pick (don't swallow player props!)
-    if re.search(r'\b(?:over|under|higher|lower|more|less|yards?|yds?|tds?|touchdowns?|threes|3pm|points?|pts|rebounds?|rebs?|assists?|asts?|shots?|sog|saves|goals?|hits?|home\s*runs?|rbi|total\s*bases|strikeouts?|outs?|longest|attempts?|carries|receptions?|catches|targets?|pra)\b', low):
+    if re.search(r"\b(?:over|under|higher|lower|more|less|yards?|yds?|tds?|touchdowns?|threes|3pm|3ptm|3pt|3pa|3's|3s|triples|fga|fta|tov|turnovers?|orebs?|minutes?|mins?|snaps?|scrimmage|rebounds?|rebs?|assists?|asts?|shots?|sog|saves|goals?|hits?|home\s*runs?|rbi|total\s*bases|strikeouts?|k's|outs?|longest|attempts?|carries|receptions?|catches|targets?|pra)\b", low):
         return None
     has_win_word = bool(re.search(r'\b(?:to\s+win|wins?|ml|moneyline|money\s+line)\b', low))
     prefix_no = bool(re.match(r'^no\s*[·•:\-]\s*', s, re.I))
@@ -463,7 +463,7 @@ def parse_spread_leg(line):
     """Parse point spread / puck line / run line (e.g. 'Texans -3.5', 'Oilers -1.5 vs Leafs')."""
     s = re.sub(r'\s+', ' ', line.strip())
     # Exclude prop stats and over/under totals
-    if re.search(r'\b(?:over|under|higher|lower|more|less|yards?|yds?|tds?|touchdowns?|threes|3pm|rebounds?|rebs?|assists?|asts?|shots?|sog|saves|goals?|hits?|home\s*runs?|rbi|total\s*bases|strikeouts?|outs?|longest|attempts?|carries|receptions?|catches|targets?|pra|to\s+win|moneyline|ml)\b', s, re.I):
+    if re.search(r"\b(?:over|under|higher|lower|more|less|yards?|yds?|tds?|touchdowns?|threes|3pm|3ptm|3pt|3pa|3's|3s|triples|fga|fta|tov|turnovers?|orebs?|minutes?|mins?|snaps?|scrimmage|rebounds?|rebs?|assists?|asts?|shots?|sog|saves|goals?|hits?|home\s*runs?|rbi|total\s*bases|strikeouts?|k's|outs?|longest|attempts?|carries|receptions?|catches|targets?|pra|to\s+win|moneyline|ml)\b", s, re.I):
         return None
     # Strip trailing odds / % / labels so the spread number stands out cleanly
     sc = re.sub(r'\s+(?:spread|puck\s*line|run\s*line|line|\d+(?:\.\d+)?%|[+-]\d{3,4}|@\s*\d+\.\d+|\$\d+(?:\.\d+)?)\s*$', '', s, flags=re.I)
@@ -489,7 +489,7 @@ def parse_total_leg(line):
     # Must contain vs / @ / at AND over/under number (with NO player prop stat words!)
     if not re.search(r'\b(?:vs\.?|@|at)\b', s, re.I):
         return None
-    if re.search(r'\b(?:yards?|yds?|tds?|touchdowns?|threes|3pm|points?|pts|goals?|rebounds?|rebs?|assists?|asts?|shots?|sog|saves|hits?|home\s*runs?|rbi|total\s*bases|strikeouts?|outs?|longest|attempts?|carries|receptions?|catches|targets?|pra)\b', s, re.I):
+    if re.search(r"\b(?:yards?|yds?|tds?|touchdowns?|threes|3pm|3ptm|3pt|3pa|3's|3s|triples|fga|fta|tov|turnovers?|orebs?|minutes?|mins?|snaps?|scrimmage|points?|pts|goals?|rebounds?|rebs?|assists?|asts?|shots?|sog|saves|hits?|home\s*runs?|rbi|total\s*bases|strikeouts?|k's|outs?|longest|attempts?|carries|receptions?|catches|targets?|pra)\b", s, re.I):
         return None
     m = re.search(r'\b(over|under|o|u)\s+(\d{1,3}(?:\.5)?)\b', s, re.I)
     if not m:

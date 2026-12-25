@@ -27,8 +27,8 @@ def load_params(lg):
             pass
     return params
 
-COUNT_STATS = {'triples', 'passtd', 'rushtd', 'rectd', 'anytd', 'catches', 'rush', 'att', 'targets'}
-YARD_STATS = {'passyd', 'rushyd', 'recyd', 'rushrec', 'longrush', 'longrec', 'pts', 'reb', 'ast', 'pra', 'pr', 'pa', 'ra'}
+COUNT_STATS = {'triples', 'tpa', 'fga', 'fta', 'tov', 'oreb', 'passtd', 'rushtd', 'rectd', 'anytd', 'totaltd', 'catches', 'rush', 'att', 'targets', 'offsnaps', 'defsnaps'}
+YARD_STATS = {'passyd', 'rushyd', 'recyd', 'rushrec', 'passrush', 'longrush', 'longrec', 'pts', 'reb', 'ast', 'pra', 'pr', 'pa', 'ra', 'load'}
 
 
 # ---------- Math helpers (pure stdlib) ----------
@@ -469,6 +469,50 @@ def _team_recent(db, lg, team, cut):
     ).fetchall()
 
 
+_WX_CACHE = {}
+
+def _live_weather(lg, home, start_iso, cut_d):
+    """Cached live Open-Meteo temp (°F), wind (mph), and rain/precip (mm/h) for upcoming outdoor NFL games."""
+    if lg != 'NFL' or not home or not cut_d:
+        return None
+    # Only call live forecast for games near today (within -1..+7 days), never spam during historical tuning!
+    today_d = dt.datetime.now(dt.timezone.utc).date()
+    if abs((cut_d - today_d).days) > 7:
+        return None
+    ck = (home, cut_d.isoformat())
+    if ck in _WX_CACHE:
+        return _WX_CACHE[ck]
+    try:
+        import urllib.request
+        lat, lon, _ = venues.city(lg, home)
+        day_s = cut_d.isoformat()
+        url = (
+            f'https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}'
+            f'&hourly=temperature_2m,wind_speed_10m,precipitation&temperature_unit=fahrenheit'
+            f'&wind_speed_unit=mph&start_date={day_s}&end_date={day_s}&timezone=UTC'
+        )
+        with urllib.request.urlopen(url, timeout=2.5) as r:
+            data = json.loads(r.read(200_000))
+        hr = data.get('hourly') or {}
+        times = hr.get('time') or []
+        idx = len(times) // 2
+        if start_iso and len(start_iso) >= 13:
+            target = start_iso[:13] + ':00'
+            if target in times:
+                idx = times.index(target)
+        res = (
+            float(hr['temperature_2m'][idx]) if hr.get('temperature_2m') else None,
+            float(hr['wind_speed_10m'][idx]) if hr.get('wind_speed_10m') else None,
+            float(hr['precipitation'][idx]) if hr.get('precipitation') else 0.0,
+        )
+    except Exception:
+        res = None
+    if len(_WX_CACHE) > 64:
+        _WX_CACHE.clear()
+    _WX_CACHE[ck] = res
+    return res
+
+
 def hidden_context(db, lg, club, opponent, cut, stat, side, rows, opp_mult=1.0, pid=None):
     """Extract 28 leak-free hidden game/fatigue/travel/weather/role/momentum/split features + drivers."""
     is_home = 0.5
@@ -500,12 +544,12 @@ def hidden_context(db, lg, club, opponent, cut, stat, side, rows, opp_mult=1.0, 
     if club and players.active(db):
         # Upcoming game venue, surface & weather (on or after cut)
         sched = db.execute(
-            "SELECT day, away, home, roof, surface, temperature, wind FROM schedule WHERE lg=? AND day>=? AND (away=? OR home=?) ORDER BY day LIMIT 1",
+            "SELECT day, away, home, roof, surface, temperature, wind, start FROM schedule WHERE lg=? AND day>=? AND (away=? OR home=?) ORDER BY day LIMIT 1",
             (lg, str(cut), club, club),
         ).fetchone()
         game_city = club
         if sched:
-            _, away, home, roof, surface, temp, wind = sched
+            s_day, away, home, roof, surface, temp, wind, start_iso = sched
             is_home = 1.0 if home == club else 0.0
             game_city = home
             if opponent is None:
@@ -522,18 +566,51 @@ def hidden_context(db, lg, club, opponent, cut, stat, side, rows, opp_mult=1.0, 
                 elif home in NFL_DOME_TEAMS:
                     is_dome = 1.0
             factors.append('Home game' if is_home == 1.0 else f'Road game at {home}')
-            if lg == 'NFL' and is_dome < 0.5:
+            if lg == 'NFL' and is_dome >= 0.5:
+                if stat in ('passyd', 'passtd', 'recyd', 'catches', 'att', 'longrec', 'rushyd', 'rush'):
+                    factors.append('Indoor dome (weather-neutral)')
+            elif lg == 'NFL' and is_dome < 0.5:
                 try:
-                    w = float(wind) if wind not in ('', None) else 0.0
-                    t = float(temp) if temp not in ('', None) else 60.0
+                    w = float(wind) if wind not in ('', None) else None
+                    t = float(temp) if temp not in ('', None) else None
+                    rain = 0.0
+                    live_wx = _live_weather(lg, home, start_iso, dt.date.fromisoformat(s_day) if s_day else cut_d)
+                    if live_wx:
+                        lt, lw, lr = live_wx
+                        if t is None and lt is not None: t = lt
+                        if w is None and lw is not None: w = lw
+                        rain = lr or 0.0
+                    w = w if w is not None else 0.0
+                    t = t if t is not None else 60.0
                     drag = 0.0
+                    wx_parts = []
+                    if rain >= 0.5:
+                        drag += min(1.0, 0.35 + rain / 4.0)
+                        wx_parts.append(f'rain {rain:.1f} mm/h')
                     if w >= 12:
                         drag += min(1.0, (w - 10.0) / 15.0)
-                        factors.append(f'Windy ({int(w)} mph)')
+                        wx_parts.append(f'wind {int(w)} mph')
                     if t <= 35:
                         drag += min(0.7, (38.0 - t) / 25.0)
-                        factors.append(f'Cold ({int(t)}°F)')
-                    weather_drag = -drag if stat in ('passyd', 'passtd', 'recyd', 'catches', 'att', 'longrec') else (0.35 * drag if stat in ('rushyd', 'rush') else 0.0)
+                        wx_parts.append(f'cold {int(t)}°F')
+                    # Position-aware weather physics: wind/rain crushes deep passes, keeps checkdowns & run game alive!
+                    p_pos = None
+                    if pid and players.active(db):
+                        prow = db.execute("SELECT pos FROM box WHERE lg=? AND pid=? AND day<? AND pos IS NOT NULL ORDER BY day DESC LIMIT 1", (lg, pid, str(cut))).fetchone()
+                        p_pos = (prow[0] or '').upper().strip() if prow else None
+                    if stat in ('passyd', 'passtd', 'longrec', 'passrush'):
+                        weather_drag = -drag
+                    elif stat == 'recyd':
+                        weather_drag = 0.15 * drag if p_pos in ('RB', 'FB', 'HB') else (-0.30 * drag if p_pos == 'TE' else -0.85 * drag)
+                    elif stat in ('catches', 'targets'):
+                        weather_drag = 0.20 * drag if p_pos in ('RB', 'FB', 'HB', 'TE') else -0.25 * drag
+                    elif stat in ('rushyd', 'rush', 'rushtd', 'longrush'):
+                        weather_drag = 0.40 * drag
+                    else:
+                        weather_drag = 0.0
+                    if wx_parts:
+                        tail = ' — favors short passes & run game' if (rain >= 0.5 or w >= 12) else ''
+                        factors.append(f'Outdoor ({", ".join(wx_parts)}){tail}')
                 except (TypeError, ValueError):
                     pass
 

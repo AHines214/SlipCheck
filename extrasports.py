@@ -23,7 +23,7 @@ CREATE INDEX IF NOT EXISTS extra_by_name ON extra_box(lg, lookup, day);
 """
 
 NHL_STATS = {'goals', 'nhl_ast', 'nhl_pts', 'sog', 'saves', 'nhl_ppp'}
-MLB_BAT_STATS = {'mlb_h', 'mlb_hr', 'mlb_rbi', 'mlb_tb', 'mlb_runs', 'mlb_bb', 'mlb_so', 'mlb_sb', 'mlb_hrr'}
+MLB_BAT_STATS = {'mlb_h', 'mlb_hr', 'mlb_rbi', 'mlb_tb', 'mlb_runs', 'mlb_bb', 'mlb_so', 'mlb_sb', 'mlb_hrr', 'mlb_rr'}
 MLB_PIT_STATS = {'mlb_outs', 'mlb_k', 'mlb_er', 'mlb_ha', 'mlb_bba'}
 STAT_COL = {
     'goals': 'goals', 'nhl_ast': 'assists', 'nhl_pts': 'nhl_pts', 'sog': 'sog', 'saves': 'saves',
@@ -31,6 +31,7 @@ STAT_COL = {
     'mlb_h': 'mlb_h', 'mlb_hr': 'mlb_hr', 'mlb_rbi': 'mlb_rbi', 'mlb_tb': 'mlb_tb',
     'mlb_runs': 'mlb_runs', 'mlb_bb': 'mlb_bb', 'mlb_so': 'mlb_so', 'mlb_sb': 'mlb_sb',
     'mlb_hrr': 'CASE WHEN mlb_h IS NOT NULL AND mlb_runs IS NOT NULL AND mlb_rbi IS NOT NULL THEN mlb_h+mlb_runs+mlb_rbi END',
+    'mlb_rr': 'CASE WHEN mlb_runs IS NOT NULL AND mlb_rbi IS NOT NULL THEN mlb_runs+mlb_rbi END',
     'mlb_outs': 'mlb_outs', 'mlb_k': 'mlb_k', 'mlb_er': 'mlb_er',
     'mlb_ha': 'mlb_ha', 'mlb_bba': 'mlb_bba',
 }

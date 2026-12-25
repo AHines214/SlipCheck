@@ -163,6 +163,7 @@ def migrate(db):
             if col not in cols:db.execute(f'ALTER TABLE box ADD COLUMN {col} INT')
 
 STAT_SQL={'pts':'pts','reb':'reb','ast':'ast','triples':'triples',
+          'tpa':'tpa','fga':'fga','fta':'fta','tov':'tov','oreb':'oreb','load':'load',
           'pra':'CASE WHEN pts IS NOT NULL AND reb IS NOT NULL AND ast IS NOT NULL THEN pts+reb+ast END',
           'pr':'CASE WHEN pts IS NOT NULL AND reb IS NOT NULL THEN pts+reb END',
           'pa':'CASE WHEN pts IS NOT NULL AND ast IS NOT NULL THEN pts+ast END',
@@ -170,9 +171,12 @@ STAT_SQL={'pts':'pts','reb':'reb','ast':'ast','triples':'triples',
           'passyd':'passyd','rushyd':'rushyd','recyd':'recyd','catches':'catches',
           'att':'att','rush':'rush','targets':'targets',
           'rushrec':'CASE WHEN rushyd IS NOT NULL AND recyd IS NOT NULL THEN rushyd+recyd END',
+          'passrush':'CASE WHEN passyd IS NOT NULL AND rushyd IS NOT NULL THEN passyd+rushyd END',
           'passtd':'passtd','rushtd':'rushtd','rectd':'rectd',
           'longrush':'longrush','longrec':'longrec',
-          'anytd':'CASE WHEN rushtd IS NOT NULL AND rectd IS NOT NULL THEN rushtd+rectd END'}
+          'offsnaps':'offensive','defsnaps':'defensive',
+          'anytd':'CASE WHEN rushtd IS NOT NULL AND rectd IS NOT NULL THEN rushtd+rectd END',
+          'totaltd':'CASE WHEN passtd IS NOT NULL AND rushtd IS NOT NULL AND rectd IS NOT NULL THEN passtd+rushtd+rectd END'}
 
 def prior_stat(db,lg,name,stat,cut):
     if lg not in ('NBA','NFL') or stat not in STAT_SQL or not active(db):return []
