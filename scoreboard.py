@@ -77,6 +77,95 @@ def record(db, reports, day):
     return len(rows)
 
 
+STAT_BY_LABEL = {
+    'points': 'pts', 'rebounds': 'reb', 'assists': 'ast', 'made threes': 'triples',
+    '3-pt attempts': 'tpa', 'FG attempts': 'fga', 'FT attempts': 'fta', 'turnovers': 'tov',
+    'offensive rebounds': 'oreb', 'defensive rebounds': 'dreb', 'minutes': 'load',
+    'steals': 'stl', 'blocks': 'blk', 'steals+blocks': 'stocks', 'FG made': 'fgm',
+    'FT made': 'ftm', 'fouls': 'pf', 'plus/minus': 'pm', 'double-double': 'dd', 'triple-double': 'trd',
+    'pts+reb+ast': 'pra', 'pts+reb': 'pr', 'pts+ast': 'pa', 'reb+ast': 'ra',
+    'pass yards': 'passyd', 'rush yards': 'rushyd', 'receiving yards': 'recyd',
+    'rush + rec yards': 'rushrec', 'pass + rush yards': 'passrush', 'receptions': 'catches',
+    'pass attempts': 'att', 'rush attempts': 'rush', 'targets': 'targets',
+    'pass TDs': 'passtd', 'rush TDs': 'rushtd', 'receiving TDs': 'rectd',
+    'anytime TD': 'anytd', 'total TDs': 'totaltd', 'longest rush': 'longrush', 'longest reception': 'longrec',
+    'completions': 'comp', 'interceptions thrown': 'ints', 'sacks taken': 'sacks_taken',
+    'passing 1st downs': 'pass_fd', 'rushing 1st downs': 'rush_fd', 'receiving 1st downs': 'rec_fd',
+    'fumbles lost': 'fuml', 'field goals made': 'fgm_k', 'FG attempts': 'fg_att',
+    'extra points made': 'patm', 'longest FG': 'fg_long', 'kicking points': 'kick_pts',
+    'sacks': 'def_sacks', 'tackles': 'tackles', 'solo tackles': 'tkl_solo', 'tackles for loss': 'tfl',
+    'def interceptions': 'def_int', 'passes defended': 'pdef', 'QB hits': 'qb_hits', 'forced fumbles': 'ff',
+    'offensive snaps': 'offsnaps', 'defensive snaps': 'defsnaps',
+}
+
+
+def grade_one(db, day, lg, kind, pid, stat, side, line, label=''):
+    """Return (actual, hit) for one pick if final official stats exist, else (None, None)."""
+    if kind == 'prop' and lg in ('NFL', 'NBA'):
+        col = STAT_BY_LABEL.get(stat)
+        if col and col in players.STAT_SQL:
+            expr = players.STAT_SQL[col]
+            r = db.execute(
+                f"SELECT {expr} FROM box WHERE lg=? AND pid=? AND day=? LIMIT 1",
+                (lg, pid, day),
+            ).fetchone()
+            if r and r[0] is not None:
+                actual = float(r[0])
+                return actual, int(actual > line if side in ('over', 'yes') else actual < line)
+    elif kind == 'team' and lg in ('NFL', 'NBA'):
+        if stat == 'moneyline':
+            r = db.execute(
+                "SELECT away, home, away_pts, home_pts FROM results WHERE league=? AND day=? AND (away=? OR home=?) LIMIT 1",
+                (lg, day, pid, pid),
+            ).fetchone()
+            if r and r[2] is not None and r[3] is not None:
+                _, h, ap, hp = r
+                mg = (hp - ap) if h == pid else (ap - hp)
+                return float(mg), int(mg > 0 if side == 'win' else mg <= 0)
+        elif stat == 'spread':
+            r = db.execute(
+                "SELECT away, home, away_pts, home_pts FROM results WHERE league=? AND day=? AND (away=? OR home=?) LIMIT 1",
+                (lg, day, pid, pid),
+            ).fetchone()
+            if r and r[2] is not None and r[3] is not None:
+                _, h, ap, hp = r
+                mg = (hp - ap) if h == pid else (ap - hp)
+                return float(mg), int((mg + line) > 0)
+        elif stat == 'game total' and pid:
+            r = db.execute(
+                "SELECT away_pts + home_pts FROM results WHERE league=? AND day=? AND (away=? OR home=?) LIMIT 1",
+                (lg, day, pid, pid),
+            ).fetchone()
+            if r and r[0] is not None:
+                tot = float(r[0])
+                return tot, int(tot > line if side == 'over' else tot < line)
+    return None, None
+
+
+def grade_items(db, items):
+    """Stateless grader for browser-persisted Track record picks (survives Render ephemeral redeploys)."""
+    out = []
+    for it in (items or [])[:250]:
+        if not isinstance(it, dict):
+            continue
+        if it.get('hit') is not None:
+            out.append(it)
+            continue
+        try:
+            actual, hit = grade_one(
+                db, str(it.get('day', '')), str(it.get('lg', '')),
+                str(it.get('kind', '')), str(it.get('pid', '')),
+                str(it.get('stat', '')), str(it.get('side', '')),
+                float(it.get('line', 0.0)), str(it.get('label', '')),
+            )
+            if hit is not None:
+                it = dict(it, actual=actual, hit=hit)
+        except Exception:
+            pass
+        out.append(it)
+    return out
+
+
 def grade(db):
     """Grade all ungraded past predictions using official box scores and final scores."""
     ensure_schema(db)
@@ -88,70 +177,15 @@ def grade(db):
     if not pending:
         return 0
     now = dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds')
-    graded = 0
-    stat_by_label = {
-        'points': 'pts', 'rebounds': 'reb', 'assists': 'ast', 'made threes': 'triples',
-        '3-pt attempts': 'tpa', 'FG attempts': 'fga', 'FT attempts': 'fta', 'turnovers': 'tov',
-        'offensive rebounds': 'oreb', 'defensive rebounds': 'dreb', 'minutes': 'load',
-        'steals': 'stl', 'blocks': 'blk', 'steals+blocks': 'stocks', 'FG made': 'fgm',
-        'FT made': 'ftm', 'fouls': 'pf', 'plus/minus': 'pm', 'double-double': 'dd', 'triple-double': 'trd',
-        'pts+reb+ast': 'pra', 'pts+reb': 'pr', 'pts+ast': 'pa', 'reb+ast': 'ra',
-        'pass yards': 'passyd', 'rush yards': 'rushyd', 'receiving yards': 'recyd',
-        'rush + rec yards': 'rushrec', 'pass + rush yards': 'passrush', 'receptions': 'catches',
-        'pass attempts': 'att', 'rush attempts': 'rush', 'targets': 'targets',
-        'pass TDs': 'passtd', 'rush TDs': 'rushtd', 'receiving TDs': 'rectd',
-        'anytime TD': 'anytd', 'total TDs': 'totaltd', 'longest rush': 'longrush', 'longest reception': 'longrec',
-        'completions': 'comp', 'interceptions thrown': 'ints', 'sacks taken': 'sacks_taken',
-        'passing 1st downs': 'pass_fd', 'rushing 1st downs': 'rush_fd', 'receiving 1st downs': 'rec_fd',
-        'fumbles lost': 'fuml', 'field goals made': 'fgm_k', 'FG attempts': 'fg_att',
-        'extra points made': 'patm', 'longest FG': 'fg_long', 'kicking points': 'kick_pts',
-        'sacks': 'def_sacks', 'tackles': 'tackles', 'solo tackles': 'tkl_solo', 'tackles for loss': 'tfl',
-        'def interceptions': 'def_int', 'passes defended': 'pdef', 'QB hits': 'qb_hits', 'forced fumbles': 'ff',
-        'offensive snaps': 'offsnaps', 'defensive snaps': 'defsnaps',
-    }
     updates = []
     for pid_row, day, lg, kind, pid, stat, side, line, label in pending:
-        actual = None
-        hit = None
-        if kind == 'prop' and lg in ('NFL', 'NBA'):
-            col = stat_by_label.get(stat)
-            if col and col in players.STAT_SQL:
-                expr = players.STAT_SQL[col]
-                r = db.execute(
-                    f"SELECT {expr} FROM box WHERE lg=? AND pid=? AND day=? LIMIT 1",
-                    (lg, pid, day),
-                ).fetchone()
-                if r and r[0] is not None:
-                    actual = float(r[0])
-                    hit = int(actual > line if side in ('over', 'yes') else actual < line)
-        elif kind == 'team' and lg in ('NFL', 'NBA'):
-            if stat == 'moneyline':
-                r = db.execute(
-                    "SELECT away, home, away_pts, home_pts FROM results WHERE league=? AND day=? AND (away=? OR home=?) LIMIT 1",
-                    (lg, day, pid, pid),
-                ).fetchone()
-                if r and r[2] is not None and r[3] is not None:
-                    a, h, ap, hp = r
-                    mg = (hp - ap) if h == pid else (ap - hp)
-                    actual = float(mg)
-                    hit = int(mg > 0 if side == 'win' else mg <= 0)
-            elif stat == 'spread':
-                r = db.execute(
-                    "SELECT away, home, away_pts, home_pts FROM results WHERE league=? AND day=? AND (away=? OR home=?) LIMIT 1",
-                    (lg, day, pid, pid),
-                ).fetchone()
-                if r and r[2] is not None and r[3] is not None:
-                    a, h, ap, hp = r
-                    mg = (hp - ap) if h == pid else (ap - hp)
-                    actual = float(mg)
-                    hit = int((mg + line) > 0)
+        actual, hit = grade_one(db, day, lg, kind, pid, stat, side, line, label)
         if hit is not None:
             updates.append((actual, hit, now, pid_row))
-            graded += 1
     if updates:
         with db:
             db.executemany("UPDATE predictions SET actual=?, hit=?, graded_at=? WHERE id=?", updates)
-    return graded
+    return len(updates)
 
 
 def summary(db):

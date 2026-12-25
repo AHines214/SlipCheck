@@ -558,6 +558,7 @@ async function run(choice={},sample=false,overrideText=null){
     else r=await api('/analyze',{text,day:todayIso(),confirmed:true});
     if(id===serial){
       render(r);
+      if(r.legs?.length)trackSave(r.legs,todayIso());
       input.value='';input.rows=3;
     }
   }catch{if(id===serial)msg.textContent='The request failed. Check your connection and try again.'}
@@ -622,24 +623,67 @@ if(drop){
   ['dragleave','drop'].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.remove('drag')}));
   drop.addEventListener('drop',e=>{const fs=[...(e.dataTransfer?.files||[])].filter(x=>x.type.startsWith('image/')||/\.(heic|heif)$/i.test(x.name));if(fs.length)readImages(fs)});
 }
-api('/scoreboard').then(s=>{
-  const area=$('#track');if(!area)return;
-  if(!s.graded){
-    el(area,'p',`${s.total_logged} pick${s.total_logged===1?'':'s'} logged so far. Results grade automatically once games go final.`,'quiet');
+const TRACK_KEY='slipcheck_track_v1';
+function loadTrack(){try{return JSON.parse(localStorage.getItem(TRACK_KEY)||'[]')}catch{return []}}
+function saveTrackList(items){try{localStorage.setItem(TRACK_KEY,JSON.stringify(items.slice(0,250)))}catch{}}
+function trackSave(legs,day){
+  const teamStats=new Set(['moneyline','spread','puck line','run line','game total']);
+  const cur=loadTrack();
+  const seen=new Set(cur.map(x=>x.key));
+  let added=false;
+  for(const l of legs||[]){
+    const prob=l.model?.prob;
+    if(prob==null)continue;
+    const isTeam=teamStats.has(l.stat);
+    const pid=String(l.pid||l.model?.club||l.player||'');
+    const key=[day,l.league,pid,l.stat,l.side,l.line].join('|');
+    if(seen.has(key))continue;
+    seen.add(key);
+    const label=isTeam?l.player:`${capName(l.player)} ${l.side} ${l.line} ${l.stat}`;
+    const tier=prob<0.45?'WEAK':(prob<0.65?'TOSS-UP':'STRONG');
+    cur.unshift({key,day,lg:l.league,kind:isTeam?'team':'prop',pid,stat:l.stat,side:l.side,line:l.line,label,prob,tier,hit:null,actual:null});
+    added=true;
+  }
+  if(added){saveTrackList(cur);trackRefresh()}
+}
+function renderTrack(items){
+  const area=$('#track');if(!area)return;area.replaceChildren();
+  if(!items.length){
+    el(area,'p','No picks tracked in this browser yet. Check a slip and it will stay saved here and auto-grade once games go final.','quiet');
     return;
   }
+  const graded=items.filter(x=>x.hit!=null);
+  const pending=items.length-graded.length;
+  if(!graded.length){
+    el(area,'p',`${items.length} pick${items.length===1?'':'s'} saved in this browser. Results grade automatically once games go final.`,'quiet');
+    table(area,['Date','Pick','Proj.','Tier'],items.slice(0,12).map(x=>[x.day,x.label,(100*x.prob).toFixed(1)+'%',x.tier]));
+    return;
+  }
+  const hits=graded.reduce((a,x)=>a+(x.hit?1:0),0);
+  const brier=(graded.reduce((a,x)=>a+Math.pow(x.prob-(x.hit?1:0),2),0)/graded.length).toFixed(4);
   const kpis=el(area,'div','','cards');
-  for(const [k,v] of [['Graded picks',s.graded],['Hit rate',s.hit_rate!=null?(100*s.hit_rate).toFixed(1)+'%':'—'],['Brier score',s.brier??'—'],['Pending',Math.max(0,s.total_logged-s.graded)]]){
+  for(const [k,v] of [['Graded',graded.length],['Hit rate',(100*hits/graded.length).toFixed(1)+'%'],['Brier score',brier],['Pending',pending]]){
     const d=el(kpis,'div');el(d,'span',k);el(d,'strong',v);
   }
-  const tiers=Object.entries(s.by_tier||{});
-  if(tiers.length){
-    table(area,['Tier','Graded','Hit rate','Avg projected'],tiers.map(([t,v])=>[t,v.hits+'/'+v.n,(100*v.hit_rate).toFixed(1)+'%',(100*v.avg_prob).toFixed(1)+'%']));
-  }
-  if(s.recent?.length){
-    table(area,['Date','Pick','Proj.','Result'],s.recent.map(x=>[x.day,x.label,(100*x.prob).toFixed(1)+'%',x.hit?'✓ HIT':'✗ MISS']));
-  }
-}).catch(()=>{});
+  const tiers=['STRONG','TOSS-UP','WEAK'].map(t=>{
+    const ts=graded.filter(x=>x.tier===t);if(!ts.length)return null;
+    const th=ts.reduce((a,x)=>a+(x.hit?1:0),0);
+    const tp=ts.reduce((a,x)=>a+x.prob,0)/ts.length;
+    return [t,th+'/'+ts.length,(100*th/ts.length).toFixed(1)+'%',(100*tp).toFixed(1)+'%'];
+  }).filter(Boolean);
+  if(tiers.length)table(area,['Tier','Graded','Hit rate','Avg projected'],tiers);
+  table(area,['Date','Pick','Proj.','Result'],graded.slice(0,12).map(x=>[x.day,x.label,(100*x.prob).toFixed(1)+'%',x.hit?'✓ HIT':'✗ MISS']));
+}
+async function trackRefresh(){
+  const items=loadTrack();
+  renderTrack(items);
+  if(!items.some(x=>x.hit==null))return;
+  try{
+    const res=await api('/grade',{items});
+    if(res?.items?.length){saveTrackList(res.items);renderTrack(res.items)}
+  }catch{}
+}
+trackRefresh();
 api('/database').then(r=>{
   const area=$('#audit');
   table(area,['Season','Finals','Player rows','Teams covered¹','Last box'],r.games.map(g=>{

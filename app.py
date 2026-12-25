@@ -659,12 +659,14 @@ class Handler(BaseHTTPRequestHandler):
                         except (OSError,ValueError,KeyError,IndexError,TypeError): report=None
                         return self.send(report or dict(summary='Forecast unavailable. Only outdoor NFL games in the next 7 days are eligible.'))
                     return self.send(features.analyze(db,ticker))
-            if self.path in ('/analyze','/import','/ladder'):
+            if self.path in ('/analyze','/import','/ladder','/grade'):
                 from links import resolve
                 from contextlib import closing
                 q=json.loads(body)
                 if not isinstance(q,dict): raise ValueError()
                 with closing(connect(':memory:' if demo and self.path=='/analyze' else ROOT/'history.sqlite')) as db:
+                    if self.path=='/grade':
+                        return self.send(dict(items=scoreboard.grade_items(db,q.get('items') or [])))
                     if self.path=='/ladder':
                         lg=str(q.get('league','')); pid=str(q.get('pid','')); col=str(q.get('col',''))
                         side=str(q.get('side','over')); base_line=float(q.get('line',0))
