@@ -171,6 +171,31 @@ function renderSnapshot(r){
   if(mid)el(counts,'span',mid+' Toss-up','badge c-mid');
   if(bad)el(counts,'span',bad+' Weak','badge c-bad');
   if(info)el(counts,'span',info+' Limited','badge c-info');
+  // Plain-English snapshot summary built directly from the parlay's legs
+  const scored=legs.map(l=>({title:shortLegTitle(l),p:l.model?.prob??l.historical_rate??null})).filter(x=>x.p!=null).sort((a,b)=>a.p-b.p);
+  const parts=[];
+  if(legs.length===1){
+    const s=scored[0];
+    if(s)parts.push(s.p>=0.65?'Strong single-leg spot.':(s.p>=0.45?'Toss-up single leg — close to a coin flip.':'Tough spot — history leans against this leg.'));
+    else parts.push('Not enough game history yet to grade this leg.');
+  }else{
+    const bits=[];
+    if(good)bits.push(`${good} strong`);
+    if(mid)bits.push(`${mid} toss-up`);
+    if(bad)bits.push(`${bad} weak`);
+    if(info)bits.push(`${info} limited data`);
+    parts.push(`${legs.length}-leg slip: ${bits.join(', ')}.`);
+    if(scored.length>=2){
+      const worst=scored[0], best=scored[scored.length-1];
+      parts.push(`Strongest: ${best.title} (${(100*best.p).toFixed(0)}%).`);
+      parts.push(`Biggest risk: ${worst.title} (${(100*worst.p).toFixed(0)}%).`);
+    }
+    if(sim?.corr_lift!=null&&sim.used_legs>1){
+      if(sim.corr_lift>=1.08)parts.push(`Same-game picks tend to hit together (${sim.corr_lift.toFixed(2)}× boost).`);
+      else if(sim.corr_lift<=0.92)parts.push(`Some picks pull against each other (${sim.corr_lift.toFixed(2)}×).`);
+    }
+  }
+  if(parts.length)el(snap,'p',parts.join(' '),'snap-summary');
   const strip=el(snap,'div','','snap-pills');
   legs.forEach((l,idx)=>{
     const p=l.model?.prob??l.historical_rate??null;
