@@ -239,10 +239,6 @@ footer{padding:30px 0 46px;border-top:1px solid rgba(255,255,255,.12)}
 .strip .row{padding:5px 0}
 .strip span{color:var(--quiet)}
 .pick{display:inline-block;margin:4px 6px 6px 0}
-.recent{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:10px 0 0}
-.recent:empty{display:none}
-.recent button{font-size:12px;padding:4px 10px;border-radius:999px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.16);color:var(--quiet)}
-.recent button:hover{color:var(--lime);border-color:rgba(0,245,155,.45)}
 .leg-actions{display:inline-flex;gap:6px;align-items:center}
 .leg-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .leg-title{min-width:0;flex:1}

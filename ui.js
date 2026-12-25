@@ -463,7 +463,6 @@ async function run(choice={},sample=false,overrideText=null){
     else r=await api('/analyze',{text,day:todayIso(),confirmed:true});
     if(id===serial){
       render(r);
-      if(!sample&&!isUrl&&r.legs?.length)saveRecent(text,r.legs.length);
       input.value='';input.rows=3;
     }
   }catch{if(id===serial)msg.textContent='The request failed. Check your connection and try again.'}
@@ -528,26 +527,6 @@ if(drop){
   ['dragleave','drop'].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.remove('drag')}));
   drop.addEventListener('drop',e=>{const fs=[...(e.dataTransfer?.files||[])].filter(x=>x.type.startsWith('image/')||/\.(heic|heif)$/i.test(x.name));if(fs.length)readImages(fs)});
 }
-const RECENT_KEY='slipcheck_recent_v1';
-function loadRecent(){try{return JSON.parse(localStorage.getItem(RECENT_KEY)||'[]')}catch{return []}}
-function saveRecent(text,count){
-  try{
-    const title=(text.split('\n')[0]||'Slip').trim().slice(0,28);
-    const items=[{title,text,count,ts:Date.now()},...loadRecent().filter(x=>x.text!==text)].slice(0,5);
-    localStorage.setItem(RECENT_KEY,JSON.stringify(items));
-    renderRecent();
-  }catch{}
-}
-function renderRecent(){
-  const box=$('#recent');if(!box)return;box.replaceChildren();
-  const items=loadRecent();if(!items.length)return;
-  el(box,'small','Recent:','quiet');
-  for(const it of items){
-    button(box,`${it.title}${it.count>1?' (+'+(it.count-1)+')':''}`,()=>run({},false,it.text));
-  }
-  button(box,'Clear',()=>{try{localStorage.removeItem(RECENT_KEY)}catch{}renderRecent()});
-}
-renderRecent();
 api('/scoreboard').then(s=>{
   const area=$('#track');if(!area)return;
   if(!s.graded){
