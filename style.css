@@ -69,19 +69,30 @@ h2,h3{letter-spacing:-.03em;line-height:1.2;margin:8px 0}
 h2{font-size:24px}
 h3{font-size:17px;margin-top:16px}
 
-/* True Apple-style clear liquid glass surface */
+/* Heavy frosted glass for ultra-readable content cards & form */
 form,article,.loading-card{
   position:relative;
-  background:linear-gradient(135deg,rgba(255,255,255,.11) 0%,rgba(255,255,255,.025) 36%,rgba(255,255,255,.018) 68%,rgba(0,245,155,.045) 100%);
-  backdrop-filter:blur(9px) saturate(195%) brightness(1.07);
-  -webkit-backdrop-filter:blur(9px) saturate(195%) brightness(1.07);
-  border:1px solid rgba(255,255,255,.20);
+  background:linear-gradient(155deg,rgba(14,26,22,.62) 0%,rgba(8,16,14,.56) 55%,rgba(0,245,155,.05) 100%);
+  backdrop-filter:blur(24px) saturate(165%);
+  -webkit-backdrop-filter:blur(24px) saturate(165%);
+  border:1px solid rgba(255,255,255,.16);
   border-radius:26px;
   box-shadow:
-    inset 0 1.5px 0 rgba(255,255,255,.38),
-    inset 1.5px 0 0 rgba(255,255,255,.18),
-    inset 0 -1px 0 rgba(255,255,255,.08),
-    0 20px 48px rgba(0,0,0,.36);
+    inset 0 1px 0 rgba(255,255,255,.26),
+    inset 1px 0 0 rgba(255,255,255,.10),
+    0 20px 48px rgba(0,0,0,.44);
+}
+/* Keep crisp clear liquid-glass refraction on the hero Slip Outlook card */
+.combo-top{
+  border-color:rgba(0,245,155,.48);
+  background:linear-gradient(135deg,rgba(0,245,155,.16) 0%,rgba(255,255,255,.06) 36%,rgba(255,255,255,.02) 70%,rgba(184,255,82,.09) 100%);
+  backdrop-filter:blur(9px) saturate(195%) brightness(1.07);
+  -webkit-backdrop-filter:blur(9px) saturate(195%) brightness(1.07);
+  box-shadow:
+    inset 0 1.5px 0 rgba(255,255,255,.44),
+    inset 1.5px 0 0 rgba(255,255,255,.22),
+    0 22px 52px rgba(0,0,0,.40),
+    0 0 36px rgba(0,245,155,.16);
 }
 form{
   margin:22px 0 12px;
@@ -184,6 +195,7 @@ article.parent{background:transparent;box-shadow:none;backdrop-filter:none;-webk
 .c-bad{color:var(--red)!important;text-shadow:0 0 14px rgba(255,59,107,.55)}
 .c-mid{color:var(--orange)!important;text-shadow:0 0 14px rgba(255,153,0,.52)}
 .c-good{color:var(--lime)!important;text-shadow:0 0 14px rgba(0,245,155,.55)}
+.c-info{color:var(--blue)!important;text-shadow:0 0 12px rgba(125,211,252,.45)}
 .badge{
   display:inline-block;padding:2px 10px;border-radius:999px;
   font:700 11px/1.4 ui-monospace,monospace;letter-spacing:.05em;
@@ -193,6 +205,7 @@ article.parent{background:transparent;box-shadow:none;backdrop-filter:none;-webk
 .badge.c-bad{background:rgba(255,59,107,.16)}
 .badge.c-mid{background:rgba(255,153,0,.16)}
 .badge.c-good{background:rgba(0,245,155,.15)}
+.badge.c-info{background:rgba(125,211,252,.15)}
 
 details{border-top:1px solid rgba(255,255,255,.12);padding:13px 0}
 summary{cursor:pointer;font-size:15px;font-weight:600}
