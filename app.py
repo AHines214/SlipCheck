@@ -1,5 +1,5 @@
 """Single-user local NBA historical replay. Python 3.10+."""
-import history,players,features,model,extrasports
+import history,players,features,model,extrasports,moneyline
 import csv, datetime as dt, json, math, os, pathlib, re, sqlite3, subprocess, sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
@@ -97,8 +97,8 @@ STAT_RE='|'.join(re.escape(k) for k in sorted(STATS,key=len,reverse=True))
 SIDE_MAP={'over':'over','higher':'over','more':'over','o':'over','under':'under','lower':'under','less':'under','u':'under'}
 LEG_RE=re.compile(rf"^(?:(yes|no)\s*[·•:\-]\s*)?([\w .’'\-]+?)(?:\s*\([A-Z]{{2,4}}\))?\s*[:·•\-]?\s+(?:(over|under|higher|lower|more|less|o|u)\s+(\d{{1,3}}\.5)|(\d{{1,3}})\+)\s+({STAT_RE})(?:\s+(?:full\s+game|game|\d+(?:\.\d+)?%|[+-]\d{{3,4}}|@\s*\d+\.\d+|\$\d+(?:\.\d+)?))*$",re.I)
 MATCHUP_RE=re.compile(r'^[A-Za-z0-9.\s]+?\s+(?:vs\.?|@|at)\s+[A-Za-z0-9.\s]+$',re.I)
-NOISE_RE=re.compile(r'^(?:\d+(?:\.\d+)?%|[+-]\d{3,4}|\$\d+(?:\.\d+)?|[\W_]+|\d{1,2}:\d{2}(?:\s*[ap]m)?|\d+\s+picks?|x\s*combo|combo|sgp|same\s+game|safari|chrome|lte|5g|wifi|done|share|edit|copy|cancel|search|return|filter|more|open|settled|cash\s*out|slip|bet\s*slip|power\s+play|flex\s+play|payout.*|to\s+win.*|entry.*|[a-zA-Z]{1,3})$',re.I)
-LOOKS_LIKE_LEG=re.compile(r'(?:\d+\.5|\d+\+|\b(?:over|under|higher|lower|more|less)\b)',re.I)
+NOISE_RE=re.compile(r'^(?:\d+(?:\.\d+)?%|[+-]\d{3,4}|\$\d+(?:\.\d+)?|[\W_]+|\d{1,2}:\d{2}(?:\s*[ap]m)?|\d+\s+picks?|\d+\s+more\b.*|x\s*combo|combo|sgp|same\s+game|safari|chrome|lte|5g|wifi|done|share|edit|copy|cancel|search|return|filter|more|open|settled|cash\s*out|slip|bet\s*slip|power\s+play|flex\s+play|payout.*|to\s+win\s+\$?[\d.,]+|entry.*|[a-zA-Z]{1,3})$',re.I)
+LOOKS_LIKE_LEG=re.compile(r'(?:\d+\.5|\d+\+|\b(?:over|under|higher|lower)\b|\bmore\b(?!\s+[a-z]?$))',re.I)
 
 def normalize_lines(raw):
     """Pair multi-line sportsbook pastes and strip bullets/odds noise while preserving unknown lines."""
@@ -106,6 +106,9 @@ def normalize_lines(raw):
     for s in raw.splitlines():
         s=re.sub(r'^(?:[\u2022•\-\*]+\s*|\d+[.)]\s+|pick:\s*)','',s.strip(),flags=re.I)
         if not s: continue
+        if re.search(r'\b(?:to\s+win|moneyline|money\s+line|ml)\b',s,re.I) and moneyline.parse_team_leg(s):
+            pre.append(s)
+            continue
         if MATCHUP_RE.fullmatch(s) and not re.search(r'\d',s): continue
         if NOISE_RE.fullmatch(s): continue
         pre.append(s)
@@ -187,18 +190,25 @@ def analyze(db,q):
         lines=normalize_lines(raw)
         if not 1<=len(lines)<=30: raise ValueError('Enter 1 to 30 selections.')
         if q.get('confirmed') is not True: raise ValueError('Confirm all selections, game date and rules first.')
-        legs=[]; skipped=[]
+        legs=[]; ml_legs=[]; skipped=[]
         for s in lines:
             try: legs.append((*parse(s),parse_market_prob(s)))
             except ValueError:
-                st=s.strip()
-                if LOOKS_LIKE_LEG.search(st): skipped.append(st)
-        if not legs:
+                ml=moneyline.parse_team_leg(s)
+                if ml: ml_legs.append((ml,parse_market_prob(s)))
+                else:
+                    st=s.strip()
+                    if LOOKS_LIKE_LEG.search(st): skipped.append(st)
+        if not legs and not ml_legs:
             detail=(': '+', '.join(skipped)) if skipped else ''
             raise ValueError('No supported legs found'+detail+'.')
     except ValueError as e: return dict(status='needs_details',summary=str(e))
     reports=[]; joint=None; specs=[]
     active_db=players.active(db)
+    for ml,mkt_p in ml_legs:
+        report,spec=moneyline.analyze_moneyline(db,ml,cut,mkt_p=mkt_p)
+        reports.append(report)
+        if spec: specs.append(spec)
     for name,side,line,lg,col,label,mkt_p in legs:
         # Handle NHL/MLB live API stats directly (and fallback NBA 'points'/'assists' to NHL if player not in NBA!)
         if lg in ('NHL','MLB'):
@@ -332,8 +342,11 @@ def clean_ocr(text):
         s=raw.strip().strip('.,;:')
         if not s: continue
         if NOISE_RE.fullmatch(s): continue
+        if re.search(r'\b(?:to\s+win|moneyline|money\s+line|ml)\b',s,re.I) and moneyline.parse_team_leg(s):
+            lines.append(s)
+            continue
         if MATCHUP_RE.fullmatch(s) and not re.search(r'\d',s): continue
-        if re.search(r'\b(picks?|power play|flex play|entry|to win|payout)\b',s,re.I): continue
+        if re.search(r'\b(picks?|power play|flex play|entry|to win\s+\$?[\d.,]+|payout)\b',s,re.I): continue
         s_clean=re.sub(r'^[^\w]+|(?:^[a-z]{1,2}\s+(?=(?:over|under|higher|lower|more|less|yes|no)\b))','',s,flags=re.I).strip()
         if s_clean: lines.append(s_clean)
     # Rejoin narrow iPhone-wrapped lines (e.g. "C.J. Stroud: 2+ passing" + "TDs 43%")
@@ -348,6 +361,10 @@ def clean_ocr(text):
             i+=1
     out=[]; pending=None
     for s in joined:
+        if re.search(r'\b(?:to\s+win|moneyline|money\s+line|ml)\b',s,re.I) and moneyline.parse_team_leg(s):
+            if pending: pending=None
+            out.append(s)
+            continue
         if LEG_RE.fullmatch(re.sub(r'\s+',' ',s)) or single_leg_re.match(s):
             if pending: pending=None
             out.append(s)

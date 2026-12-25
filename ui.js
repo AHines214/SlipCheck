@@ -224,7 +224,7 @@ function renderLegs(r){
     const top=el(card,'small',[l.league,l.side,l.stat].filter(Boolean).join(' • ').toUpperCase());
     el(top,'span',tier.label,'badge '+tier.cls);
     if(l.games<20)el(top,'span','LIMITED DATA ('+l.games+'G)','badge c-info');
-    el(card,'h2',capName(l.player)+' — '+l.side+' '+l.line+' '+(l.stat||''));
+    el(card,'h2',l.stat==='moneyline'?l.player:(capName(l.player)+' — '+l.side+' '+l.line+' '+(l.stat||'')));
     if(l.hits==null&&!md){
       el(card,'p','Only '+l.games+' games on record so far — too early for a reliable trend.','c-info');
     }else{

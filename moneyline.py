@@ -1,0 +1,249 @@
+"""Team-to-win / moneyline parser and recency + net-rating + venue win-probability model."""
+import datetime as dt
+import json
+import math
+import pathlib
+import re
+
+import model
+import players
+
+TEAMS_DATA = json.loads((pathlib.Path(__file__).resolve().parent / 'teams.json').read_text())
+
+# Build unambiguous alias -> (league, code, canonical_name)
+ALIASES = {}
+CODE_NAME = {}
+EXTRA_NICK = {
+    ('NBA', 'PHI'): ['sixers', '76ers', 'philly 76ers', 'philadelphia 76ers'],
+    ('NBA', 'CLE'): ['cavs', 'cleveland cavs'],
+    ('NBA', 'DAL'): ['mavs', 'dallas mavs'],
+    ('NBA', 'MIN'): ['wolves', 'twolves', 't-wolves'],
+    ('NBA', 'POR'): ['blazers', 'portland blazers'],
+    ('NBA', 'GSW'): ['dubs', 'warriors', 'gs warriors', 'gs'],
+    ('NBA', 'NOP'): ['pels', 'no pelicans'],
+    ('NBA', 'SAS'): ['sa spurs', 'spurs', 'sa'],
+    ('NBA', 'NYK'): ['ny knicks', 'knicks', 'ny'],
+    ('NBA', 'LAL'): ['la lakers', 'lakers'],
+    ('NBA', 'LAC'): ['la clippers', 'clippers'],
+    ('NBA', 'BKN'): ['bk nets', 'nets'],
+    ('NBA', 'OKC'): ['okc thunder', 'thunder'],
+    ('NBA', 'PHX'): ['phx suns', 'suns'],
+    ('NFL', 'SF'): ['niners', '49ers', 'sf 49ers', 'san fran'],
+    ('NFL', 'NE'): ['pats', 'patriots', 'ne patriots'],
+    ('NFL', 'TB'): ['bucs', 'buccaneers', 'tb buccaneers'],
+    ('NFL', 'JAX'): ['jags', 'jaguars', 'jax jaguars'],
+    ('NFL', 'GB'): ['gb packers', 'packers', 'green bay'],
+    ('NFL', 'KC'): ['kc chiefs', 'chiefs', 'kansas city'],
+    ('NFL', 'HOU'): ['hou texans', 'texans', 'houston'],
+    ('NFL', 'PHI'): ['phi eagles', 'eagles', 'philly'],
+    ('NFL', 'CHI'): ['chi bears', 'bears', 'chicago bears'],
+    ('NFL', 'WAS'): ['commanders', 'commies', 'was commanders'],
+    ('NFL', 'NYG'): ['ny giants', 'giants'],
+    ('NFL', 'NYJ'): ['ny jets', 'jets'],
+    ('NFL', 'LAR'): ['la rams', 'rams'],
+    ('NFL', 'LAC'): ['la chargers', 'chargers'],
+    ('NFL', 'LV'): ['lv raiders', 'raiders'],
+    ('NFL', 'NO'): ['no saints', 'saints'],
+}
+
+for _lg, _mapping in TEAMS_DATA.items():
+    for _full, _code in _mapping.items():
+        CODE_NAME[(_lg, _code)] = _full
+        mascot = _full.split()[-1].lower()
+        for al in {_full.lower(), mascot, f'{_code.lower()} {mascot}', _code.lower()}:
+            # Skip ambiguous bare codes/words across leagues unless unambiguous
+            if al in ('ny', 'la', 'chi', 'hou', 'phi', 'atl', 'bos', 'dal', 'den', 'det', 'ind', 'mia', 'min', 'no', 'was'):
+                continue
+            ALIASES.setdefault(al, (_lg, _code, _full))
+        for al in EXTRA_NICK.get((_lg, _code), []):
+            ALIASES.setdefault(al.lower(), (_lg, _code, _full))
+
+# Match longer aliases first
+ALIAS_RE = re.compile(
+    r'\b(' + '|'.join(re.escape(k) for k in sorted(ALIASES, key=len, reverse=True)) + r')\b',
+    re.I,
+)
+
+
+def _match_teams(text):
+    hits = []
+    for m in ALIAS_RE.finditer(text):
+        val = ALIASES[m.group(1).lower()]
+        hits.append((m.start(), m.end(), val))
+    return hits
+
+
+def parse_team_leg(line):
+    """Parse team-to-win / moneyline picks including 'HOU Texans vs PHI Eagles Texans to win'."""
+    s = re.sub(r'\s+', ' ', line.strip())
+    low = s.lower()
+    # Must look like a moneyline/winner pick (don't swallow player props!)
+    if re.search(r'\b(?:over|under|higher|lower|more|less|yards?|yds?|tds?|touchdowns?|threes|3pm|points?|pts|rebounds?|rebs?|assists?|asts?|shots?|sog|saves|goals?|hits?|home\s*runs?|rbi|total\s*bases|strikeouts?|outs?|longest|attempts?|carries|receptions?|catches|targets?|pra)\b', low):
+        return None
+    has_win_word = bool(re.search(r'\b(?:to\s+win|wins?|ml|moneyline|money\s+line)\b', low))
+    prefix_no = bool(re.match(r'^no\s*[·•:\-]\s*', s, re.I))
+    prefix_yes = bool(re.match(r'^yes\s*[·•:\-]\s*', s, re.I))
+    if not (has_win_word or prefix_no or prefix_yes):
+        return None
+    hits = _match_teams(s)
+    if not hits:
+        return None
+    # If there's a "to win" / "ML" phrase, pick the team immediately preceding it
+    m_win = re.search(r'\b(?:to\s+win|wins?|ml|moneyline|money\s+line)\b', low)
+    if m_win:
+        before = [h for h in hits if h[1] <= m_win.start() + 1]
+        picked = before[-1][2] if before else hits[-1][2]
+    else:
+        picked = hits[-1][2]
+    lg, code, full = picked
+    # Opponent = other team from same league in the same line (if present)
+    opp = next((h[2][1] for h in hits if h[2][0] == lg and h[2][1] != code), None)
+    side = 'under' if prefix_no else 'over'
+    return dict(league=lg, team=code, name=full, opponent=opp, side=side)
+
+
+def _team_profile(db, lg, code, cut):
+    """Recency-weighted win rate, margin per game, and rest days strictly prior to cut."""
+    rows = db.execute(
+        """SELECT day, away, home, away_pts, home_pts FROM results
+           WHERE league=? AND (away=? OR home=?) AND day<? ORDER BY day DESC LIMIT 30""",
+        (lg, code, code, str(cut)),
+    ).fetchall()
+    if not rows:
+        return None
+    hl = 6.0 if lg == 'NFL' else 12.0
+    wins, margins, ws = [], [], []
+    home_w, home_n, away_w, away_n = 0, 0, 0, 0
+    for idx, (day, a, h, ap, hp) in enumerate(rows):
+        if ap is None or hp is None:
+            continue
+        is_home = (h == code)
+        my_p, op_p = (hp, ap) if is_home else (ap, hp)
+        w = 1.0 if my_p > op_p else (0.5 if my_p == op_p else 0.0)
+        wins.append(w)
+        margins.append(my_p - op_p)
+        ws.append(0.5 ** (idx / hl))
+        if is_home:
+            home_w += w; home_n += 1
+        else:
+            away_w += w; away_n += 1
+    if not wins:
+        return None
+    wsum = sum(ws)
+    w_wr = sum(x * w for x, w in zip(wins, ws)) / wsum
+    w_margin = sum(m * w for m, w in zip(margins, ws)) / wsum
+    raw_wr = sum(wins) / len(wins)
+    l10 = wins[:10]
+    rest = None
+    try:
+        rest = max(0, min(14, (dt.date.fromisoformat(str(cut)) - dt.date.fromisoformat(rows[0][0])).days))
+    except (TypeError, ValueError):
+        pass
+    return dict(
+        games=len(wins), hits=int(sum(1 for w in wins if w == 1.0)),
+        raw_wr=raw_wr, w_wr=w_wr, w_margin=w_margin,
+        l10_wr=sum(l10) / len(l10),
+        home_wr=home_w / home_n if home_n else raw_wr,
+        away_wr=away_w / away_n if away_n else raw_wr,
+        rest=rest, first=rows[-1][0], last=rows[0][0],
+        wins=wins,
+    )
+
+
+def analyze_moneyline(db, info, cut, mkt_p=None):
+    """Estimate win probability for a team-to-win leg using net rating, venue, rest & H2H."""
+    lg, team, full, opp = info['league'], info['team'], info['name'], info['opponent']
+    side = info['side']
+    # Lookup upcoming game in schedule if opponent unknown or to get exact home/away
+    is_home = 0.5
+    sched = db.execute(
+        "SELECT day, away, home FROM schedule WHERE lg=? AND day>=? AND (away=? OR home=?) ORDER BY day LIMIT 1",
+        (lg, str(cut), team, team),
+    ).fetchone()
+    if sched:
+        _, a, h = sched
+        if not opp:
+            opp = h if a == team else a
+        if opp in (a, h):
+            is_home = 1.0 if h == team else 0.0
+
+    tp = _team_profile(db, lg, team, cut)
+    if not tp:
+        return dict(player=f'{full} (Win)', side='win' if side == 'over' else 'lose',
+                    line=0.5, league=lg, stat='moneyline', games=0), None
+    op = _team_profile(db, lg, opp, cut) if opp else None
+
+    factors = []
+    # Scale factor converting net-rating gap into win-probability logit
+    k_margin = 0.13 if lg == 'NFL' else 0.15
+    hfa = 0.22 if lg == 'NFL' else 0.24  # home-field/court logit advantage
+    logit = 0.0
+    if op:
+        margin_gap = tp['w_margin'] - op['w_margin']
+        wr_gap = tp['w_wr'] - op['w_wr']
+        logit += k_margin * margin_gap + 1.4 * wr_gap
+        if abs(margin_gap) >= 1.5:
+            factors.append(f'Net margin {tp["w_margin"]:+.1f} vs {op["w_margin"]:+.1f}')
+        # Home/away adjustment
+        if is_home == 1.0:
+            logit += hfa; factors.append('Home field/court')
+        elif is_home == 0.0:
+            logit -= hfa; factors.append(f'Road game at {opp}')
+        # Rest advantage
+        if tp['rest'] is not None and op['rest'] is not None:
+            r_diff = tp['rest'] - op['rest']
+            if abs(r_diff) >= 2:
+                logit += max(-0.25, min(0.25, 0.06 * r_diff))
+                factors.append(f'Rest edge: {r_diff:+d}d')
+        # Head-to-head shrunk gently
+        h2h = db.execute(
+            """SELECT away, home, away_pts, home_pts FROM results
+               WHERE league=? AND ((away=? AND home=?) OR (away=? AND home=?)) AND day<? ORDER BY day DESC LIMIT 10""",
+            (lg, team, opp, opp, team, str(cut)),
+        ).fetchall()
+        if h2h:
+            hw = sum(1 for a, h, ap, hp in h2h if (a == team and ap > hp) or (h == team and hp > ap))
+            logit += 0.35 * ((hw / len(h2h)) - 0.5)
+            factors.append(f'H2H vs {opp}: {hw}-{len(h2h)-hw}')
+    else:
+        p0 = max(0.05, min(0.95, tp['w_wr']))
+        logit = math.log(p0 / (1.0 - p0))
+
+    p_win = 1.0 / (1.0 + math.exp(-max(-3.5, min(3.5, logit))))
+    prob = p_win if side == 'over' else (1.0 - p_win)
+    ci95 = model.wilson_ci(tp['hits'], tp['games'])
+    conf = 'high' if tp['games'] >= 20 else ('medium' if tp['games'] >= 10 else 'low')
+    label = f'{full} to win' + (f' vs {opp}' if opp else '')
+    if side == 'under':
+        label = f'{full} NOT to win' + (f' vs {opp}' if opp else '')
+
+    md = dict(
+        prob=round(prob, 4), base_prob=round(prob, 4), hidden_delta=0.0,
+        ci95=ci95, factors=factors[:4],
+        last10_rate=round(tp['l10_wr'] if side == 'over' else 1.0 - tp['l10_wr'], 4),
+        club_rate=round(tp['home_wr'] if is_home == 1.0 else tp['away_wr'], 4),
+        club_n=tp['games'], club=team, opp=opp, opp_mult=1.0,
+        w_mean=round(tp['w_margin'], 1), confidence=conf,
+    )
+    if mkt_p is not None:
+        md['edge'] = round(prob - mkt_p, 4)
+        md['verdict'] = 'value' if md['edge'] >= 0.03 else ('fade' if md['edge'] <= -0.03 else 'fair')
+
+    report = dict(
+        player=label, side='win' if side == 'over' else 'no', line=0.5,
+        league=lg, stat='moneyline', games=tp['games'],
+        hits=tp['hits'], historical_rate=round(tp['raw_wr'] if side == 'over' else 1.0 - tp['raw_wr'], 4),
+        wilson95=ci95, first=tp['first'], last=tp['last'],
+        mean_value=round(tp['w_margin'], 1), model=md,
+    )
+    if mkt_p is not None:
+        report['market_prob'] = mkt_p
+
+    # Correlation spec (team moneyline correlates modestly with same-team game script)
+    spec = dict(
+        label=label, lg=lg, pid=f'TEAM_{team}', stat='ml',
+        side='over' if side == 'over' else 'under', threshold=0.5,
+        cut=str(cut), club=team, game='|'.join(sorted([team, opp])) if opp else '',
+        pos='TEAM', model_prob=round(prob, 4), market_prob=mkt_p, rows=[],
+    )
+    return report, spec
