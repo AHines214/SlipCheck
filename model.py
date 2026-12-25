@@ -204,22 +204,63 @@ def find_opponent(db, lg, club, cut):
 
 _OPP_CACHE={}
 
+def _norm_pos(lg, raw_pos):
+    p = (raw_pos or '').upper().strip()
+    if lg == 'NBA':
+        if p in ('PG', 'SG', 'G', 'G-F'): return 'G'
+        if p in ('SF', 'PF', 'F', 'F-G', 'F-C'): return 'F'
+        if p in ('C', 'C-F'): return 'C'
+        return None
+    if p in ('FB', 'HB', 'RB'): return 'RB'
+    if p in ('WR', 'TE', 'QB'): return p
+    return None
+
+
 def opponent_multiplier(db, lg, stat, opp, cut, pos=None):
-    """Shrunk defensive adjustment: how much `opp` allows of `stat` vs league average."""
+    """Shrunk defensive adjustment (position-specific when `pos` is available, blended 65/35 with team overall)."""
     if not opp or not players.active(db) or stat not in players.STAT_SQL:
         return 1.0
     days = 120 if lg == 'NFL' else 60
-    ck = (lg, stat, opp, str(cut))
-    if len(_OPP_CACHE) > 2000: _OPP_CACHE.clear()
+    np = _norm_pos(lg, pos)
+    ck_base = (lg, stat, opp, str(cut), None)
+    ck = (lg, stat, opp, str(cut), np)
+    if len(_OPP_CACHE) > 4000: _OPP_CACHE.clear()
     if ck in _OPP_CACHE:
         return _OPP_CACHE[ck]
     start = (dt.date.fromisoformat(str(cut)) - dt.timedelta(days=days)).isoformat()
     expr = players.STAT_SQL[stat]
-    # Single fast scan for both opp average and league average
-    row = db.execute(
+    # Overall team defensive ratio (cached separately so pos-specific calls reuse it cleanly)
+    if ck_base in _OPP_CACHE:
+        base_ratio = _OPP_CACHE[ck_base]
+    else:
+        row = db.execute(
+            f"""WITH g AS (
+                SELECT day, opponent, SUM({expr}) AS tot FROM box
+                WHERE lg=? AND day>=? AND day<? GROUP BY day, opponent
+            )
+            SELECT AVG(tot),
+                   AVG(CASE WHEN opponent=? THEN tot END),
+                   SUM(CASE WHEN opponent=? AND tot IS NOT NULL THEN 1 ELSE 0 END)
+            FROM g""",
+            (lg, start, str(cut), opp, opp),
+        ).fetchone()
+        lg_avg, opp_avg, n = (row[0], row[1], row[2] or 0) if row else (None, None, 0)
+        if not n or opp_avg is None or not lg_avg or lg_avg <= 0.1:
+            base_ratio = 1.0
+        else:
+            k = 14.0 if lg == 'NFL' else 22.0
+            base_ratio = max(0.84, min(1.18, (n * opp_avg + k * lg_avg) / ((n + k) * lg_avg)))
+        _OPP_CACHE[ck_base] = base_ratio
+    if not np:
+        return base_ratio
+    if lg == 'NBA':
+        pcond = "pos IN ('PG','SG','G','G-F')" if np == 'G' else ("pos IN ('SF','PF','F','F-G','F-C')" if np == 'F' else "pos IN ('C','C-F')")
+    else:
+        pcond = "pos IN ('RB','FB','HB')" if np == 'RB' else f"pos='{np}'"
+    prow = db.execute(
         f"""WITH g AS (
             SELECT day, opponent, SUM({expr}) AS tot FROM box
-            WHERE lg=? AND day>=? AND day<? GROUP BY day, opponent
+            WHERE lg=? AND day>=? AND day<? AND {pcond} GROUP BY day, opponent
         )
         SELECT AVG(tot),
                AVG(CASE WHEN opponent=? THEN tot END),
@@ -227,12 +268,13 @@ def opponent_multiplier(db, lg, stat, opp, cut, pos=None):
         FROM g""",
         (lg, start, str(cut), opp, opp),
     ).fetchone()
-    lg_avg, opp_avg, n = (row[0], row[1], row[2] or 0) if row else (None, None, 0)
-    if not n or opp_avg is None or not lg_avg or lg_avg <= 0.1:
-        _OPP_CACHE[ck] = 1.0
-        return 1.0
-    k = 14.0 if lg == 'NFL' else 22.0
-    ratio = max(0.84, min(1.18, (n * opp_avg + k * lg_avg) / ((n + k) * lg_avg)))
+    plg_avg, popp_avg, pn = (prow[0], prow[1], prow[2] or 0) if prow else (None, None, 0)
+    if not pn or popp_avg is None or not plg_avg or plg_avg <= 0.1:
+        _OPP_CACHE[ck] = base_ratio
+        return base_ratio
+    pk = 20.0 if lg == 'NFL' else 30.0
+    pos_ratio = max(0.84, min(1.18, (pn * popp_avg + pk * plg_avg) / ((pn + pk) * plg_avg)))
+    ratio = 0.65 * pos_ratio + 0.35 * base_ratio
     _OPP_CACHE[ck] = ratio
     return ratio
 
@@ -745,11 +787,15 @@ def fit_leg(db, lg, pid, stat, side, threshold, cut, opponent=None, rows=None, u
     club_hits = [h for h, r in zip(hits_vec, rows) if r[1] == cur_club]
     club_rate = sum(club_hits) / len(club_hits) if club_hits else raw_rate
 
-    # Opponent defense multiplier
+    # Opponent defense multiplier (position-specific when player position is known)
     if use_opp:
         if opponent is None:
             opponent = find_opponent(db, lg, cur_club, cut)
-        opp_mult = opponent_multiplier(db, lg, stat, opponent, cut)
+        pos_val = None
+        if pid and players.active(db):
+            pr_row = db.execute("SELECT pos FROM box WHERE lg=? AND pid=? AND day<? AND pos IS NOT NULL ORDER BY day DESC LIMIT 1", (lg, pid, str(cut))).fetchone()
+            pos_val = pr_row[0] if pr_row else None
+        opp_mult = opponent_multiplier(db, lg, stat, opponent, cut, pos=pos_val)
     else:
         opp_mult = 1.0
 
@@ -1127,8 +1173,8 @@ def backtest(db, lg='NFL', limit_games=1200, params=None, events=None, relative_
     )
 
 
-def tune(db, limit_games=2400):
-    """Multi-season 3-split chronological walk-forward tuning with player-relative lines & Platt/PAV gating."""
+def tune(db, limit_games=6000):
+    """Multi-season (2022–present) 3-split chronological tuning with position-specific defense & Platt/PAV gating."""
     out = {}
     for lg in ('NFL', 'NBA'):
         sample_stats = (
@@ -1141,9 +1187,9 @@ def tune(db, limit_games=2400):
         for stat in sample_stats:
             expr = players.STAT_SQL[stat]
             cond = 'att >= 15' if stat in ('passyd', 'passtd') else ('rush >= 6' if stat in ('rushyd', 'longrush') else ('targets >= 3' if stat in ('recyd', 'anytd') else 'load >= 20'))
-            # Sample evenly across 2024-09-01 .. present (includes full 2025 outdoor NFL weather games!)
+            # Sample evenly across 2022-01-01 .. present (high sample power + full weather/schedule coverage)
             all_rows = db.execute(
-                f"SELECT day, pid, opponent, {expr} FROM box WHERE lg=? AND day>='2024-09-01' AND {cond} AND {expr} IS NOT NULL ORDER BY day ASC",
+                f"SELECT day, pid, opponent, pos, {expr} FROM box WHERE lg=? AND day>='2022-01-01' AND {cond} AND {expr} IS NOT NULL ORDER BY day ASC",
                 (lg,),
             ).fetchall()
             if len(all_rows) > per_stat:
@@ -1154,22 +1200,43 @@ def tune(db, limit_games=2400):
         # Sort strictly chronologically for leak-free 3-split validation
         events.sort(key=lambda e: e[1])
         cache = []
-        for stat, day, pid, opp, actual in events:
+        for stat, day, pid, opp, pos, actual in events:
             hr = fetch_rows(db, lg, pid, stat, day, limit=50)
             if len(hr) >= 20:
                 line = _synth_line([r[4] for r in hr], stat)
-                opp_m = opponent_multiplier(db, lg, stat, opp, day)
+                opp_m = opponent_multiplier(db, lg, stat, opp, day, pos=pos)
                 h_vec, _ = hidden_context(db, lg, hr[0][1], opp, day, stat, 'over', hr, opp_mult=opp_m, pid=pid)
-                cache.append((stat, line, day, pid, opp, actual, hr, h_vec))
+                cache.append((stat, line, day, pid, opp, pos, opp_m, actual, hr, h_vec))
         n = len(cache)
         if n < 120:
             out[lg] = dict(DEFAULT_PARAMS[lg], tuned_at=dt.datetime.now(dt.timezone.utc).date().isoformat(), n=n)
             continue
-        i_val = n // 2
-        i_cal = (3 * n) // 4
+        i_val = (3 * n) // 5
+        i_cal = (4 * n) // 5
         train_s, val_s, cal_s = cache[:i_val], cache[i_val:i_cal], cache[i_cal:]
 
-        # 1. Tune base decay params on train split
+        def _base_p(row, pr):
+            stat, line, _, _, _, _, om, _, hr, _ = row
+            cur_club = hr[0][1]
+            hl, cd, bp = float(pr['half_life']), float(pr['club_decay']), float(pr['blend_param'])
+            vals = [float(r[4]) for r in hr]
+            ws = [0.5 ** (i / hl) * (cd if r[1] != cur_club else 1.0) for i, r in enumerate(hr)]
+            wsum = sum(ws)
+            wm = sum(v * w for v, w in zip(vals, ws)) / wsum
+            wv = sum(w * (v - wm) ** 2 for v, w in zip(vals, ws)) / wsum
+            hv_hit = [1.0 if v > line else 0.0 for v in vals]
+            w_emp = sum(h * w for h, w in zip(hv_hit, ws)) / wsum
+            adj_m, adj_v = max(0.0, wm * om), max(wv * om * om, 0.01)
+            if stat in COUNT_STATS:
+                p_par = negbin_sf(int(math.floor(line)), adj_m, adj_v)
+            else:
+                p_par = hurdle_over_prob(line, [v * om for v in vals], ws)
+            blend = bp * p_par + (1.0 - bp) * w_emp
+            eff_n = (wsum * wsum) / max(sum(w * w for w in ws), 1e-9)
+            ps = float(pr.get('prior_strength', 2.5))
+            return max(0.01, min(0.99, (eff_n * blend + ps * 0.5) / (eff_n + ps)))
+
+        # 1. Tune base decay params on train split (zero repeated SQL!)
         best = dict(DEFAULT_PARAMS[lg])
         best_base = 999.0
         for hl in ((6.0, 9.0, 12.0) if lg == 'NFL' else (8.0, 12.0, 16.0)):
@@ -1177,10 +1244,9 @@ def tune(db, limit_games=2400):
                 for bp in (0.50, 0.65, 0.80):
                     cand = dict(half_life=hl, club_decay=cd, blend_param=bp, prior_strength=2.5)
                     ll = 0.0
-                    for stat, line, day, pid, opp, actual, hr, _ in train_s:
-                        fit = fit_leg(db, lg, pid, stat, 'over', line, day, opponent=opp, rows=hr, params=cand, use_hidden=False)
-                        y = 1.0 if actual > line else 0.0
-                        pm = min(max(fit['model_prob'], 0.02), 0.98)
+                    for row in train_s:
+                        pm = min(max(_base_p(row, cand), 0.02), 0.98)
+                        y = 1.0 if row[7] > row[1] else 0.0
                         ll += -(y * math.log(pm) + (1.0 - y) * math.log(1.0 - pm))
                     score = ll / len(train_s)
                     if score < best_base:
@@ -1188,26 +1254,24 @@ def tune(db, limit_games=2400):
                         best = cand
 
         # 2. Fit ContextualSelector Ridge residual on train residuals, gate penalty λ on val split
-        X_tr, r_tr = [], []
-        for stat, line, day, pid, opp, actual, hr, hv in train_s:
-            fit = fit_leg(db, lg, pid, stat, 'over', line, day, opponent=opp, rows=hr, params=best, use_hidden=False)
-            y = 1.0 if actual > line else 0.0
-            X_tr.append(hv)
-            r_tr.append(y - fit['base_prob'])
+        tr_bps = [_base_p(row, best) for row in train_s]
+        va_bps = [_base_p(row, best) for row in val_s]
+        ca_bps = [_base_p(row, best) for row in cal_s]
+        X_tr = [row[9] for row in train_s]
+        r_tr = [(1.0 if row[7] > row[1] else 0.0) - bp for row, bp in zip(train_s, tr_bps)]
 
         def val_ll(ridge_m):
             ll = 0.0
-            for stat, line, day, pid, opp, actual, hr, hv in val_s:
-                fit = fit_leg(db, lg, pid, stat, 'over', line, day, opponent=opp, rows=hr, params=best, use_hidden=False)
-                p = max(0.02, min(0.98, fit['base_prob'] + (predict_ridge(ridge_m, hv) if ridge_m else 0.0)))
-                y = 1.0 if actual > line else 0.0
+            for row, bp in zip(val_s, va_bps):
+                p = max(0.02, min(0.98, bp + (predict_ridge(ridge_m, row[9]) if ridge_m else 0.0)))
+                y = 1.0 if row[7] > row[1] else 0.0
                 ll += -(y * math.log(p) + (1.0 - y) * math.log(1.0 - p))
             return ll / len(val_s)
 
         base_val_ll = val_ll(None)
         best_ridge = None
         best_val_ll = base_val_ll
-        for lam in (25.0, 100.0, 300.0, 1000.0, 3000.0):
+        for lam in (50.0, 200.0, 600.0, 1500.0, 4000.0):
             rm = fit_ridge(X_tr, r_tr, lam)
             sc = val_ll(rm)
             if sc < best_val_ll - 1e-4:
@@ -1217,10 +1281,9 @@ def tune(db, limit_games=2400):
         # 3. Held-out calibration: pick best of uncalibrated vs Platt scaling vs smoothed min-bucket PAV
         cal_pts = []
         cal_pre = 0.0
-        for stat, line, day, pid, opp, actual, hr, hv in cal_s:
-            fit = fit_leg(db, lg, pid, stat, 'over', line, day, opponent=opp, rows=hr, params=best, use_hidden=False)
-            p = max(0.02, min(0.98, fit['base_prob'] + (predict_ridge(best_ridge, hv) if best_ridge else 0.0)))
-            y = 1.0 if actual > line else 0.0
+        for row, bp in zip(cal_s, ca_bps):
+            p = max(0.02, min(0.98, bp + (predict_ridge(best_ridge, row[9]) if best_ridge else 0.0)))
+            y = 1.0 if row[7] > row[1] else 0.0
             cal_pts.append((p, y))
             cal_pre += -(y * math.log(p) + (1.0 - y) * math.log(1.0 - p))
 
