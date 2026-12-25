@@ -349,19 +349,43 @@ async function run(choice={},sample=false,overrideText=null){
   }catch{if(id===serial)msg.textContent='The request failed. Check your connection and try again.'}
   finally{if(id===serial)setBusy(false)}
 }
-async function readImage(file){
-  if(!file)return;
+function dedupeLines(chunks){
+  // Drop exact/whitespace-normalized overlapping lines between scrolled parlay screenshots
+  const seen=new Set(), out=[];
+  for(const block of chunks){
+    for(const raw of block.split('\n')){
+      const line=raw.trim();
+      if(!line)continue;
+      const key=line.toLowerCase().replace(/[^a-z0-9+.]+/g,' ').trim();
+      if(!key||seen.has(key))continue;
+      seen.add(key);
+      out.push(line);
+    }
+  }
+  return out.join('\n');
+}
+async function readImages(fileList){
+  const files=[...fileList].filter(Boolean);
+  if(!files.length)return;
   const id=++serial;out.replaceChildren();msg.textContent='';
-  setBusy(true,'Checking Slip','Reading screenshot…');
+  const total=files.length, chunks=[]; let lastErr='';
+  setBusy(true,'Checking Slip',total>1?`Reading screenshot 1 of ${total}…`:'Reading screenshot…');
   try{
-    const payload=await shrinkImage(file);
-    const res=await fetch('/ocr',{method:'POST',headers:{'X-Local':'1'},body:payload,signal:AbortSignal.timeout(60000)});
-    const data=await res.json();
-    if(id!==serial)return;
-    if(!res.ok||!data.text){msg.textContent=data.summary||'Could not read text from that image. Try cropping closer to the picks.';return}
+    for(let i=0;i<total;i++){
+      if(id!==serial)return;
+      if(total>1)setBusy(true,'Checking Slip',`Reading screenshot ${i+1} of ${total}…`);
+      const payload=await shrinkImage(files[i]);
+      const res=await fetch('/ocr',{method:'POST',headers:{'X-Local':'1'},body:payload,signal:AbortSignal.timeout(60000)});
+      const data=await res.json();
+      if(id!==serial)return;
+      if(res.ok&&data.text)chunks.push(data.text);
+      else lastErr=data.summary||'Could not read text from one of the images.';
+    }
+    const combined=dedupeLines(chunks);
+    if(!combined){msg.textContent=lastErr||'Could not read text from those images. Try cropping closer to the picks.';return}
     input.value='';
     input.rows=3;
-    await run({},false,data.text);
+    await run({},false,combined);
   }catch{if(id===serial)msg.textContent='Screenshot read failed or timed out. Try cropping closer to the picks.'}
   finally{if(id===serial)setBusy(false)}
 }
@@ -369,16 +393,16 @@ input.oninput=()=>{serial++;out.replaceChildren();msg.textContent='';$('.go').di
 input.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&isSingleUrl(input.value)){e.preventDefault();run()}};
 $('form').onsubmit=e=>{e.preventDefault();run()};
 input.onpaste=e=>{
-  const item=[...(e.clipboardData?.items||[])].find(i=>i.type.startsWith('image/'));
-  if(item){e.preventDefault();readImage(item.getAsFile());return}
+  const imgs=[...(e.clipboardData?.items||[])].filter(i=>i.type.startsWith('image/')).map(i=>i.getAsFile()).filter(Boolean);
+  if(imgs.length){e.preventDefault();readImages(imgs);return}
   const text=e.clipboardData.getData('text');
   if(isSingleUrl(text)){e.preventDefault();input.value=text.trim();run()}
 };
-if(picEl)picEl.onchange=()=>{if(picEl.files[0])readImage(picEl.files[0]);picEl.value=''};
+if(picEl)picEl.onchange=()=>{if(picEl.files.length)readImages(picEl.files);picEl.value=''};
 if(drop){
   ['dragenter','dragover'].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.add('drag')}));
   ['dragleave','drop'].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.remove('drag')}));
-  drop.addEventListener('drop',e=>{const f=[...(e.dataTransfer?.files||[])].find(x=>x.type.startsWith('image/')||/\.(heic|heif)$/i.test(x.name));if(f)readImage(f)});
+  drop.addEventListener('drop',e=>{const fs=[...(e.dataTransfer?.files||[])].filter(x=>x.type.startsWith('image/')||/\.(heic|heif)$/i.test(x.name));if(fs.length)readImages(fs)});
 }
 api('/database').then(r=>{
   const area=$('#audit');
