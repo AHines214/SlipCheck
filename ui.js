@@ -339,6 +339,42 @@ function renderCombo(combo){
     }
   }
 }
+function legReason(l,refP,isTeam){
+  const md=l.model;
+  if(refP==null)return `Limited data — only ${l.games} game${l.games===1?'':'s'} on record so far, too early to call reliably.`;
+  const cues=[];
+  if(l.hits!=null&&l.historical_rate!=null){
+    const hrPct=Math.round(100*l.historical_rate);
+    if(md?.last10_rate!=null){
+      const l10Pct=Math.round(100*md.last10_rate);
+      const diff=md.last10_rate-l.historical_rate;
+      const trend=diff>=0.10?' — hot lately':(diff<=-0.10?' — cooling off':'');
+      cues.push(`hit ${hrPct}% of past ${l.games} games (${l10Pct}% last 10${trend})`);
+    }else{
+      cues.push(`hit ${hrPct}% of past ${l.games} games`);
+    }
+  }else if(isTeam&&l.mean_value!=null){
+    if(l.stat==='game total')cues.push(`model projects ${l.mean_value} total vs ${l.line}`);
+    else cues.push(`model projects ${l.mean_value>=0?'+':''}${l.mean_value} margin`);
+  }else{
+    cues.push(`projected chance is ${(100*refP).toFixed(1)}%`);
+  }
+  if(md?.opp&&md?.opp_mult!=null&&md.opp_mult!==1){
+    const pctD=Math.abs((md.opp_mult-1)*100).toFixed(1);
+    const more=md.opp_mult>1;
+    const helps=(l.side==='over'||l.side==='yes')?more:!more;
+    if(parseFloat(pctD)>=2)cues.push(`${md.opp} allows ${more?'+':'-'}${pctD}% (${helps?'helps':'hurts'} this pick)`);
+  }
+  if(md?.edge!=null&&Math.abs(md.edge)>=0.03){
+    const ePct=Math.abs(100*md.edge).toFixed(1);
+    cues.push(md.edge>0?`${ePct}% above market price`:`${ePct}% below market price`);
+  }
+  const f0=md?.factors?.[0];
+  if(f0&&cues.length<3&&!f0.toLowerCase().startsWith('projected '))cues.push(f0);
+  if(l.games<20)cues.push(`small sample (${l.games}g)`);
+  const lead=refP<0.45?'Weak because':(refP<0.65?'Toss-up because':'Strong because');
+  return `${lead} ${cues.join('; ')}.`;
+}
 function renderLegs(r){
   out.replaceChildren();msg.textContent=r.summary;
   renderSnapshot(r);
@@ -389,6 +425,7 @@ function renderLegs(r){
         if(kept)run({},false,kept);
       },'mini-btn drop');
     }
+    el(card,'p',legReason(l,refP,isTeam),'snap-summary');
     if(l.hits==null&&!md){
       el(card,'p','Only '+l.games+' games on record so far — too early for a reliable trend.','c-info');
     }else{
