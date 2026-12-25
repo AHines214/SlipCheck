@@ -252,6 +252,7 @@ def _fetch_standings(lg, year):
                     home_wr=hw / max(1, hw + hl),
                     away_wr=rw / max(1, rw + rl),
                     record=f"{s['wins']}-{s['losses']}-{s.get('otLosses',0)}",
+                    tot_pg=(float(s.get('goalFor', 0)) + float(s.get('goalAgainst', 0))) / gp,
                 )
         elif lg == 'MLB':
             url = f'https://statsapi.mlb.com/api/v1/standings?leagueId=103,104&season={year}&hydrate=team'
@@ -277,6 +278,7 @@ def _fetch_standings(lg, year):
                         games=gp, hits=w, raw_wr=w / gp, l10_wr=l10_wr,
                         w_margin=rd, home_wr=home_wr, away_wr=away_wr,
                         record=f'{w}-{l}',
+                        tot_pg=(float(tr.get('runsScored', 0)) + float(tr.get('runsAllowed', 0))) / gp,
                     )
     except Exception:
         pass
@@ -437,4 +439,186 @@ def analyze_moneyline(db, info, cut, mkt_p=None):
         cut=str(cut), club=team, game='|'.join(sorted([team, opp])) if opp else '',
         pos='TEAM', model_prob=round(prob, 4), market_prob=mkt_p, rows=[],
     )
+    return report, spec
+
+
+def parse_spread_leg(line):
+    """Parse point spread / puck line / run line (e.g. 'Texans -3.5', 'Oilers -1.5 vs Leafs')."""
+    s = re.sub(r'\s+', ' ', line.strip())
+    # Exclude prop stats and over/under totals
+    if re.search(r'\b(?:over|under|higher|lower|more|less|yards?|yds?|tds?|touchdowns?|threes|3pm|rebounds?|rebs?|assists?|asts?|shots?|sog|saves|goals?|hits?|home\s*runs?|rbi|total\s*bases|strikeouts?|outs?|longest|attempts?|carries|receptions?|catches|targets?|pra|to\s+win|moneyline|ml)\b', s, re.I):
+        return None
+    # Strip trailing odds / % / labels so the spread number stands out cleanly
+    sc = re.sub(r'\s+(?:spread|puck\s*line|run\s*line|line|\d+(?:\.\d+)?%|[+-]\d{3,4}|@\s*\d+\.\d+|\$\d+(?:\.\d+)?)\s*$', '', s, flags=re.I)
+    m = re.search(r'(?<!\w)([+-]\d{1,2}(?:\.5)?)(?![\d%])', sc)
+    if not m:
+        return None
+    spread = float(m.group(1))
+    if not (0.5 <= abs(spread) <= 28):
+        return None
+    hits = _match_teams(sc)
+    if not hits:
+        return None
+    before = [h for h in hits if h[1] <= m.start() + 1]
+    picked = before[-1][2] if before else hits[0][2]
+    lg, code, full = picked
+    opp = next((h[2][1] for h in hits if h[2][0] == lg and h[2][1] != code), None)
+    return dict(kind='spread', league=lg, team=code, name=full, opponent=opp, spread=spread)
+
+
+def parse_total_leg(line):
+    """Parse game totals O/U across all 4 sports (e.g. 'Texans vs Eagles over 44.5')."""
+    s = re.sub(r'\s+', ' ', line.strip())
+    # Must contain vs / @ / at AND over/under number (with NO player prop stat words!)
+    if not re.search(r'\b(?:vs\.?|@|at)\b', s, re.I):
+        return None
+    if re.search(r'\b(?:yards?|yds?|tds?|touchdowns?|threes|3pm|points?|pts|goals?|rebounds?|rebs?|assists?|asts?|shots?|sog|saves|hits?|home\s*runs?|rbi|total\s*bases|strikeouts?|outs?|longest|attempts?|carries|receptions?|catches|targets?|pra)\b', s, re.I):
+        return None
+    m = re.search(r'\b(over|under|o|u)\s+(\d{1,3}(?:\.5)?)\b', s, re.I)
+    if not m:
+        return None
+    side = 'over' if m.group(1).lower() in ('over', 'o') else 'under'
+    total = float(m.group(2))
+    hits = _match_teams(s)
+    if len(hits) < 2:
+        return None
+    t1 = hits[0][2]
+    t2 = next((h[2] for h in hits[1:] if h[2][0] == t1[0] and h[2][1] != t1[1]), None)
+    if not t2:
+        return None
+    lg = t1[0]
+    # Sanity range per sport so we never mistake a random number for a game total
+    ranges = {'NFL': (20, 80), 'NBA': (170, 290), 'NHL': (2.5, 12.5), 'MLB': (3.5, 18.5)}
+    lo, hi = ranges[lg]
+    if not (lo <= total <= hi):
+        return None
+    return dict(kind='total', league=lg, team=t1[1], name=t1[2], opp=t2[1], opp_name=t2[2], side=side, total=total)
+
+
+def analyze_spread(db, info, cut, mkt_p=None):
+    lg, team, full, opp, spread = info['league'], info['team'], info['name'], info['opponent'], info['spread']
+    sigma = {'NFL': 13.5, 'NBA': 12.0, 'NHL': 2.4, 'MLB': 4.1}[lg]
+    unit = 'pts' if lg in ('NFL', 'NBA') else ('goals' if lg == 'NHL' else 'runs')
+    hfa_m = {'NFL': 2.0, 'NBA': 2.6, 'NHL': 0.25, 'MLB': 0.25}[lg]
+    factors = []
+    if lg in ('NHL', 'MLB'):
+        stand = _fetch_standings(lg, int(str(cut)[:4]))
+        tp = stand.get(team) or (lg == 'MLB' and _fetch_standings(lg, int(str(cut)[:4]) - 1).get(team))
+        if not tp:
+            return dict(player=f'{full} {spread:+.1f}', side='spread', line=spread, league=lg, stat='spread', games=0), None
+        op = stand.get(opp) if opp else None
+        exp_m = (tp['w_margin'] - op['w_margin']) if op else tp['w_margin']
+        games, hits, raw_wr, l10_wr = tp['games'], tp['hits'], tp['raw_wr'], tp['l10_wr']
+        factors.append(f'Projected margin {exp_m:+.2f} {unit}')
+        factors.append(f'Season record: {tp["record"]}')
+        club_wr = tp['home_wr']
+    else:
+        is_home = 0.5
+        sched = db.execute("SELECT away, home FROM schedule WHERE lg=? AND day>=? AND (away=? OR home=?) ORDER BY day LIMIT 1",
+                           (lg, str(cut), team, team)).fetchone()
+        if sched:
+            a, h = sched
+            if not opp: opp = h if a == team else a
+            if opp in (a, h): is_home = 1.0 if h == team else 0.0
+        tp = _team_profile(db, lg, team, cut)
+        if not tp:
+            return dict(player=f'{full} {spread:+.1f}', side='spread', line=spread, league=lg, stat='spread', games=0), None
+        op = _team_profile(db, lg, opp, cut) if opp else None
+        exp_m = (tp['w_margin'] - op['w_margin']) if op else tp['w_margin']
+        if is_home == 1.0: exp_m += hfa_m; factors.append('Home field/court')
+        elif is_home == 0.0: exp_m -= hfa_m; factors.append(f'Road at {opp}')
+        factors.append(f'Projected margin {exp_m:+.1f} {unit}')
+        games, hits, raw_wr, l10_wr = tp['games'], tp['hits'], tp['raw_wr'], tp['l10_wr']
+        club_wr = tp['home_wr'] if is_home == 1.0 else tp['away_wr']
+
+    prob = max(0.01, min(0.99, 1.0 - model.norm_cdf((-spread - exp_m) / sigma)))
+    # Cover rate in team's own recent games vs `spread` for NFL/NBA
+    if lg in ('NFL', 'NBA'):
+        mrows = [r for r in db.execute(
+            "SELECT away, home, away_pts, home_pts FROM results WHERE league=? AND (away=? OR home=?) AND day<? ORDER BY day DESC LIMIT 30",
+            (lg, team, team, str(cut)),
+        ).fetchall() if r[2] is not None and r[3] is not None]
+        covers = [1 if ((hp - ap if h == team else ap - hp) + spread) > 0 else 0 for a, h, ap, hp in mrows]
+        if covers:
+            hits, games, raw_wr = sum(covers), len(covers), sum(covers) / len(covers)
+            l10_wr = sum(covers[:10]) / min(10, len(covers))
+            club_wr = raw_wr
+    stat_lbl = 'puck line' if lg == 'NHL' else ('run line' if lg == 'MLB' else 'spread')
+    label = f'{full} {spread:+.1f}' + (f' vs {opp}' if opp else '')
+    has_cov = lg in ('NFL', 'NBA')
+    ci95 = model.wilson_ci(hits, games) if has_cov else [0.3, 0.7]
+    md = dict(
+        prob=round(prob, 4), base_prob=round(prob, 4), hidden_delta=0.0,
+        ci95=ci95, factors=factors[:4],
+        last10_rate=round(l10_wr, 4) if has_cov else None,
+        club_rate=round(club_wr, 4) if has_cov else None,
+        club_n=games, club=team, opp=opp, opp_mult=1.0,
+        w_mean=round(exp_m, 2), confidence='high' if games >= 20 else 'medium',
+    )
+    if mkt_p is not None:
+        md['edge'] = round(prob - mkt_p, 4)
+        md['verdict'] = 'value' if md['edge'] >= 0.03 else ('fade' if md['edge'] <= -0.03 else 'fair')
+    report = dict(player=label, side='cover', line=spread, league=lg, stat=stat_lbl,
+                  games=games, hits=hits if has_cov else None,
+                  historical_rate=round(raw_wr, 4) if has_cov else None,
+                  wilson95=ci95, mean_value=round(exp_m, 2), model=md)
+    if mkt_p is not None: report['market_prob'] = mkt_p
+    spec = dict(label=label, lg=lg, pid=f'SPREAD_{team}', stat='spread', side='over',
+                threshold=spread, cut=str(cut), club=team, game='|'.join(sorted([team, opp])) if opp else '',
+                pos='TEAM', model_prob=round(prob, 4), market_prob=mkt_p, rows=[])
+    return report, spec
+
+
+def analyze_total(db, info, cut, mkt_p=None):
+    lg, team, full, opp, opp_name, side, total = (
+        info['league'], info['team'], info['name'], info['opp'], info['opp_name'], info['side'], info['total']
+    )
+    sigma = {'NFL': 13.0, 'NBA': 19.0, 'NHL': 2.2, 'MLB': 4.2}[lg]
+    unit = 'pts' if lg in ('NFL', 'NBA') else ('goals' if lg == 'NHL' else 'runs')
+    if lg in ('NHL', 'MLB'):
+        stand = _fetch_standings(lg, int(str(cut)[:4]))
+        if not stand.get(team) and lg == 'MLB':
+            stand = _fetch_standings(lg, int(str(cut)[:4]) - 1)
+        tp, op = stand.get(team), stand.get(opp)
+        if not (tp and op):
+            return dict(player=f'{team} vs {opp} {side} {total}', side=side, line=total, league=lg, stat='game total', games=0), None
+        exp_t = 0.5 * (tp['tot_pg'] + op['tot_pg'])
+        games, hits, raw_wr, l10_wr = min(tp['games'], op['games']), 0, 0.5, 0.5
+        factors = [f'Projected total: {exp_t:.2f} {unit}', f'{team}: {tp["tot_pg"]:.2f}/g · {opp}: {op["tot_pg"]:.2f}/g']
+    else:
+        def recent_tots(code):
+            rows = db.execute("SELECT away_pts + home_pts FROM results WHERE league=? AND (away=? OR home=?) AND day<? ORDER BY day DESC LIMIT 12",
+                              (lg, code, code, str(cut))).fetchall()
+            return [float(r[0]) for r in rows if r[0] is not None]
+        t_vals, o_vals = recent_tots(team), recent_tots(opp)
+        if not (t_vals and o_vals):
+            return dict(player=f'{team} vs {opp} {side} {total}', side=side, line=total, league=lg, stat='game total', games=0), None
+        exp_t = 0.5 * (sum(t_vals) / len(t_vals) + sum(o_vals) / len(o_vals))
+        all_v = t_vals + o_vals
+        hits_v = [1 if (v > total if side == 'over' else v < total) else 0 for v in all_v]
+        games, hits, raw_wr = len(all_v), sum(hits_v), sum(hits_v) / len(all_v)
+        l10_wr = sum(hits_v[:10]) / min(10, len(hits_v))
+        factors = [f'Projected total: {exp_t:.1f} {unit}', f'{team} avg {sum(t_vals)/len(t_vals):.1f} · {opp} avg {sum(o_vals)/len(o_vals):.1f}']
+
+    p_over = 1.0 - model.norm_cdf((total - exp_t) / sigma)
+    prob = max(0.01, min(0.99, p_over if side == 'over' else 1.0 - p_over))
+    ci95 = model.wilson_ci(hits, games) if hits or lg in ('NFL', 'NBA') else [0.3, 0.7]
+    label = f'{team} vs {opp} {side} {total}'
+    md = dict(
+        prob=round(prob, 4), base_prob=round(prob, 4), hidden_delta=0.0,
+        ci95=ci95, factors=factors, last10_rate=round(l10_wr, 4),
+        club_rate=round(raw_wr, 4), club_n=games, club=team, opp=opp, opp_mult=1.0,
+        w_mean=round(exp_t, 2), confidence='high' if games >= 16 else 'medium',
+    )
+    if mkt_p is not None:
+        md['edge'] = round(prob - mkt_p, 4)
+        md['verdict'] = 'value' if md['edge'] >= 0.03 else ('fade' if md['edge'] <= -0.03 else 'fair')
+    report = dict(player=label, side=side, line=total, league=lg, stat='game total',
+                  games=games, hits=hits if lg in ('NFL', 'NBA') else None,
+                  historical_rate=round(raw_wr, 4) if lg in ('NFL', 'NBA') else None,
+                  wilson95=ci95, mean_value=round(exp_t, 2), model=md)
+    if mkt_p is not None: report['market_prob'] = mkt_p
+    spec = dict(label=label, lg=lg, pid=f'TOTAL_{team}_{opp}', stat='total', side=side,
+                threshold=total, cut=str(cut), club=team, game='|'.join(sorted([team, opp])),
+                pos='TEAM', model_prob=round(prob, 4), market_prob=mkt_p, rows=[])
     return report, spec

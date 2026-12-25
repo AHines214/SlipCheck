@@ -224,7 +224,7 @@ function renderLegs(r){
     const top=el(card,'small',[l.league,l.side,l.stat].filter(Boolean).join(' • ').toUpperCase());
     el(top,'span',tier.label,'badge '+tier.cls);
     if(l.games<20)el(top,'span','LIMITED DATA ('+l.games+'G)','badge c-info');
-    el(card,'h2',l.stat==='moneyline'?l.player:(capName(l.player)+' — '+l.side+' '+l.line+' '+(l.stat||'')));
+    el(card,'h2',['moneyline','spread','puck line','run line','game total'].includes(l.stat)?l.player:(capName(l.player)+' — '+l.side+' '+l.line+' '+(l.stat||'')));
     if(l.hits==null&&!md){
       el(card,'p','Only '+l.games+' games on record so far — too early for a reliable trend.','c-info');
     }else{
@@ -246,7 +246,7 @@ function renderLegs(r){
       const extra=[
         md?.confidence?'Data sample: '+confLabel(md.confidence)+' ('+l.games+' games)':'',
         md?.ci95?'Likely range: '+(100*md.ci95[0]).toFixed(0)+'%–'+(100*md.ci95[1]).toFixed(0)+'%':'',
-        l.mean_value!=null?'Avg '+l.mean_value+' '+(l.stat||''):'',
+        l.mean_value!=null?(l.stat==='game total'?'Proj. total '+l.mean_value:(['moneyline','spread','puck line','run line'].includes(l.stat)?'Proj. margin '+(l.mean_value>=0?'+':'')+l.mean_value:'Avg '+l.mean_value+' '+(l.stat||''))):'',
         oppNote(md?.opp,md?.opp_mult,l.side),
         l.mean_attempts!=null?l.mean_attempts+' 3PA/game':''
       ].filter(Boolean).join(' · ');

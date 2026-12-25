@@ -116,6 +116,9 @@ def normalize_lines(raw):
         if re.search(r'\b(?:to\s+win|moneyline|money\s+line|ml)\b',s,re.I) and moneyline.parse_team_leg(s):
             pre.append(s)
             continue
+        if moneyline.parse_spread_leg(s) or moneyline.parse_total_leg(s):
+            pre.append(s)
+            continue
         if MATCHUP_RE.fullmatch(s) and not re.search(r'\d',s): continue
         if NOISE_RE.fullmatch(s): continue
         pre.append(s)
@@ -197,16 +200,19 @@ def analyze(db,q):
         lines=normalize_lines(raw)
         if not 1<=len(lines)<=30: raise ValueError('Enter 1 to 30 selections.')
         if q.get('confirmed') is not True: raise ValueError('Confirm all selections, game date and rules first.')
-        legs=[]; ml_legs=[]; skipped=[]
+        legs=[]; ml_legs=[]; sp_legs=[]; tot_legs=[]; skipped=[]
         for s in lines:
             try: legs.append((*parse(s),parse_market_prob(s)))
             except ValueError:
                 ml=moneyline.parse_team_leg(s)
-                if ml: ml_legs.append((ml,parse_market_prob(s)))
-                else:
-                    st=s.strip()
-                    if LOOKS_LIKE_LEG.search(st): skipped.append(st)
-        if not legs and not ml_legs:
+                if ml: ml_legs.append((ml,parse_market_prob(s))); continue
+                sp=moneyline.parse_spread_leg(s)
+                if sp: sp_legs.append((sp,parse_market_prob(s))); continue
+                tot=moneyline.parse_total_leg(s)
+                if tot: tot_legs.append((tot,parse_market_prob(s))); continue
+                st=s.strip()
+                if LOOKS_LIKE_LEG.search(st): skipped.append(st)
+        if not legs and not ml_legs and not sp_legs and not tot_legs:
             detail=(': '+', '.join(skipped)) if skipped else ''
             raise ValueError('No supported legs found'+detail+'.')
     except ValueError as e: return dict(status='needs_details',summary=str(e))
@@ -214,6 +220,14 @@ def analyze(db,q):
     active_db=players.active(db)
     for ml,mkt_p in ml_legs:
         report,spec=moneyline.analyze_moneyline(db,ml,cut,mkt_p=mkt_p)
+        reports.append(report)
+        if spec: specs.append(spec)
+    for sp,mkt_p in sp_legs:
+        report,spec=moneyline.analyze_spread(db,sp,cut,mkt_p=mkt_p)
+        reports.append(report)
+        if spec: specs.append(spec)
+    for tot,mkt_p in tot_legs:
+        report,spec=moneyline.analyze_total(db,tot,cut,mkt_p=mkt_p)
         reports.append(report)
         if spec: specs.append(spec)
     for name,side,line,lg,col,label,mkt_p in legs:
@@ -290,22 +304,26 @@ def analyze(db,q):
             if lg=='NBA' and col=='triples':
                 report['mean_attempts']=round(sum(r[2] for r in rows)/n,2)
         reports.append(report)
-    used=[r for r in reports if 'historical_rate' in r]
-    low_sample=[f"{r['player']} {r['side']} {r['line']} {r['stat']} ({r['games']}g)" for r in reports if 'historical_rate' not in r]
-    skipped_combo=[f"{r['player']} {r['side']} {r['line']} {r['stat']}" for r in reports if 'historical_rate' not in r]+list(skipped)
+    used=[r for r in reports if r.get('historical_rate') is not None]
+    team_stats=('moneyline','spread','puck line','run line','game total')
+    def _lbl(r): return r['player'] if r.get('stat') in team_stats else f"{r['player']} {r['side']} {r['line']} {r['stat']}"
+    low_sample=[f"{_lbl(r)} ({r['games']}g)" for r in reports if r.get('historical_rate') is None and not (r.get('model') or {}).get('prob')]
+    skipped_combo=[_lbl(r) for r in reports if r.get('historical_rate') is None and not (r.get('model') or {}).get('prob')]+list(skipped)
     combo=None
     if len(reports)>1 or used or specs:
         iffy=[]
         for r in reports:
-            lbl=f"{r['player']} {r['side']} {r['line']} {r['stat']}"
+            lbl=_lbl(r)
             mp=(r.get('model') or {}).get('prob')
+            hr=r.get('historical_rate')
             if mp is not None and mp<0.5:
-                raw_txt=f" · raw {100*r['historical_rate']:.1f}%" if 'historical_rate' in r else f" · {r['games']}g"
+                raw_txt=f" · raw {100*hr:.1f}%" if hr is not None else f" · {r['games']}g"
                 iffy.append(dict(label=lbl,rate=mp,detail=f"Model {100*mp:.1f}%{raw_txt}"))
-            elif 'historical_rate' not in r:
-                iffy.append(dict(label=lbl,rate=None,detail=f"Low sample ({r['games']} games)"+(f" · model {100*mp:.1f}%" if mp is not None else '')))
-            elif r['historical_rate']<0.5:
-                iffy.append(dict(label=lbl,rate=r['historical_rate'],detail=f"{r['hits']}/{r['games']} ({100*r['historical_rate']:.1f}%)"+(f" · model {100*mp:.1f}%" if mp is not None else '')))
+            elif hr is None:
+                if mp is None:
+                    iffy.append(dict(label=lbl,rate=None,detail=f"Low sample ({r['games']} games)"))
+            elif hr<0.5:
+                iffy.append(dict(label=lbl,rate=hr,detail=f"{r['hits']}/{r['games']} ({100*hr:.1f}%)"+(f" · model {100*mp:.1f}%" if mp is not None else '')))
         for s in skipped:
             iffy.append(dict(label=s,rate=None,detail='Unsupported stat'))
         iffy.sort(key=lambda x:(x['rate'] is None,x['rate'] if x['rate'] is not None else 1))
@@ -352,15 +370,20 @@ def clean_ocr(text):
         if re.search(r'\b(?:to\s+win|moneyline|money\s+line|ml)\b',s,re.I) and moneyline.parse_team_leg(s):
             lines.append(s)
             continue
+        if moneyline.parse_spread_leg(s) or moneyline.parse_total_leg(s):
+            lines.append(s)
+            continue
         if MATCHUP_RE.fullmatch(s) and not re.search(r'\d',s): continue
         if re.search(r'\b(picks?|power play|flex play|entry|to win\s+\$?[\d.,]+|payout)\b',s,re.I): continue
         s_clean=re.sub(r'^[^\w]+|(?:^[a-z]{1,2}\s+(?=(?:over|under|higher|lower|more|less|yes|no)\b))','',s,flags=re.I).strip()
         if s_clean: lines.append(s_clean)
     # Rejoin narrow iPhone-wrapped lines (e.g. "C.J. Stroud: 2+ passing" + "TDs 43%")
+    def _is_team_line(x):
+        return bool((re.search(r'\b(?:to\s+win|moneyline|money\s+line|ml)\b',x,re.I) and moneyline.parse_team_leg(x)) or moneyline.parse_spread_leg(x) or moneyline.parse_total_leg(x))
     joined=[]; i=0
     while i<len(lines):
         cur=lines[i]
-        if i+1<len(lines) and wrap_end.search(cur) and re.match(r'^[a-zA-Z+]',lines[i+1]) and not name_re.fullmatch(lines[i+1]):
+        if i+1<len(lines) and not _is_team_line(cur) and not _is_team_line(lines[i+1]) and wrap_end.search(cur) and re.match(r'^[a-zA-Z+]',lines[i+1]) and not name_re.fullmatch(lines[i+1]):
             joined.append(cur+' '+lines[i+1])
             i+=2
         else:
@@ -369,6 +392,10 @@ def clean_ocr(text):
     out=[]; pending=None
     for s in joined:
         if re.search(r'\b(?:to\s+win|moneyline|money\s+line|ml)\b',s,re.I) and moneyline.parse_team_leg(s):
+            if pending: pending=None
+            out.append(s)
+            continue
+        if moneyline.parse_spread_leg(s) or moneyline.parse_total_leg(s):
             if pending: pending=None
             out.append(s)
             continue
