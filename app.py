@@ -1,5 +1,5 @@
 """Single-user local NBA historical replay. Python 3.10+."""
-import history,players,features,model
+import history,players,features,model,extrasports
 import csv, datetime as dt, json, math, os, pathlib, re, sqlite3, subprocess, sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
@@ -75,6 +75,23 @@ STATS={
     'longest reception':('NFL','longrec','longest reception'),'long reception':('NFL','longrec','longest reception'),
     'longest rec':('NFL','longrec','longest reception'),'long rec':('NFL','longrec','longest reception'),
     'longest catch':('NFL','longrec','longest reception'),
+    # NHL (hockey)
+    'goals':('NHL','goals','goals'),'goal':('NHL','goals','goals'),'anytime goal':('NHL','goals','goals'),
+    'shots on goal':('NHL','sog','shots on goal'),'shots':('NHL','sog','shots on goal'),'sog':('NHL','sog','shots on goal'),
+    'saves':('NHL','saves','saves'),'goalie saves':('NHL','saves','saves'),
+    'nhl points':('NHL','nhl_pts','points'),'hockey points':('NHL','nhl_pts','points'),
+    'nhl assists':('NHL','nhl_ast','assists'),'hockey assists':('NHL','nhl_ast','assists'),
+    # MLB (baseball)
+    'hits':('MLB','mlb_h','hits'),'hit':('MLB','mlb_h','hits'),
+    'home runs':('MLB','mlb_hr','home runs'),'home run':('MLB','mlb_hr','home runs'),'hr':('MLB','mlb_hr','home runs'),'hrs':('MLB','mlb_hr','home runs'),
+    'rbis':('MLB','mlb_rbi','RBIs'),'rbi':('MLB','mlb_rbi','RBIs'),
+    'total bases':('MLB','mlb_tb','total bases'),'tb':('MLB','mlb_tb','total bases'),
+    'runs':('MLB','mlb_runs','runs'),'runs scored':('MLB','mlb_runs','runs'),
+    'walks':('MLB','mlb_bb','walks'),'bb':('MLB','mlb_bb','walks'),
+    'batter strikeouts':('MLB','mlb_so','batter strikeouts'),
+    'strikeouts':('MLB','mlb_k','strikeouts'),'ks':('MLB','mlb_k','strikeouts'),'pitcher strikeouts':('MLB','mlb_k','strikeouts'),
+    'outs':('MLB','mlb_outs','outs recorded'),'pitching outs':('MLB','mlb_outs','outs recorded'),'outs recorded':('MLB','mlb_outs','outs recorded'),
+    'earned runs':('MLB','mlb_er','earned runs'),'er':('MLB','mlb_er','earned runs'),
 }
 STAT_RE='|'.join(re.escape(k) for k in sorted(STATS,key=len,reverse=True))
 SIDE_MAP={'over':'over','higher':'over','more':'over','o':'over','under':'under','lower':'under','less':'under','u':'under'}
@@ -183,7 +200,36 @@ def analyze(db,q):
     reports=[]; joint=None; specs=[]
     active_db=players.active(db)
     for name,side,line,lg,col,label,mkt_p in legs:
+        # Handle NHL/MLB live API stats directly (and fallback NBA 'points'/'assists' to NHL if player not in NBA!)
+        if lg in ('NHL','MLB'):
+            report,spec=extrasports.analyze_extra(db,lg,name,side,line,col,label,cut)
+            if mkt_p is not None:
+                report['market_prob']=mkt_p
+                if report.get('model'):
+                    md=report['model']
+                    md['edge']=round(md['prob']-mkt_p,4)
+                    md['verdict']='value' if md['edge']>=0.03 else ('fade' if md['edge']<=-0.03 else 'fair')
+            if spec:
+                spec['market_prob']=mkt_p
+                specs.append(spec)
+            reports.append(report)
+            continue
         rows=prior_for(db,lg,col,name,cut)
+        if not rows and active_db and lg=='NBA' and col in ('pts','ast') and not players.find(db,'NBA',name,cut):
+            alt_col='nhl_pts' if col=='pts' else 'nhl_ast'
+            report,spec=extrasports.analyze_extra(db,'NHL',name,side,line,alt_col,label,cut)
+            if report.get('games',0)>0:
+                if mkt_p is not None:
+                    report['market_prob']=mkt_p
+                    if report.get('model'):
+                        md=report['model']
+                        md['edge']=round(md['prob']-mkt_p,4)
+                        md['verdict']='value' if md['edge']>=0.03 else ('fade' if md['edge']<=-0.03 else 'fair')
+                if spec:
+                    spec['market_prob']=mkt_p
+                    specs.append(spec)
+                reports.append(report)
+                continue
         n=len(rows)
         report=dict(player=name,side=side,line=line,league=lg,stat=label,games=n)
         if mkt_p is not None:

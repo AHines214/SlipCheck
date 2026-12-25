@@ -337,31 +337,60 @@ def predict_ridge(model_dict, x):
     return max(-0.18, min(0.18, delta))
 
 
-HIDDEN_NAMES = ['is_home', 'rest_days', 'travel_k', 'workload_trend', 'opp_def_delta', 'injury_count', 'weather_drag']
+HIDDEN_NAMES = [
+    'is_home', 'rest_days', 'rest_advantage', 'games_last_7d', 'games_last_14d',
+    'away_streak', 'travel_k', 'tz_shift', 'travel_fatigue_ix', 'surface_turf',
+    'weather_drag', 'workload_trend', 'efficiency_trend', 'stat_volatility',
+    'opp_def_delta', 'scoring_env', 'blowout_risk', 'injury_count',
+]
+
+
+def _team_recent(db, lg, team, cut):
+    """Cached recent team game history strictly prior to cut for rest/congestion/scoring/win-rate."""
+    return db.execute(
+        """SELECT day, away, home, away_pts, home_pts FROM results
+           WHERE league=? AND (away=? OR home=?) AND day<? ORDER BY day DESC LIMIT 12""",
+        (lg, team, team, str(cut)),
+    ).fetchall()
 
 
 def hidden_context(db, lg, club, opponent, cut, stat, side, rows, opp_mult=1.0):
-    """Extract 7 leak-free hidden game/role/travel/weather/injury features + plain-English drivers."""
+    """Extract 18 leak-free hidden game/fatigue/travel/role/efficiency/weather/injury features + drivers."""
     is_home = 0.5
     rest_days = 7.0 if lg == 'NFL' else 2.0
+    rest_adv = 0.0
+    g7 = 0.0
+    g14 = 0.0
+    away_streak = 0.0
     travel_k = 0.0
+    tz_shift = 0.0
+    surface_turf = 0.0
     weather_drag = 0.0
     inj_count = 0.0
+    scoring_env = 0.0
+    blowout_risk = 0.0
     factors = []
+    cut_d = None
+    try:
+        cut_d = dt.date.fromisoformat(str(cut))
+    except (TypeError, ValueError):
+        pass
 
     if club and players.active(db):
-        # Upcoming game venue & weather (on or after cut)
+        # Upcoming game venue, surface & weather (on or after cut)
         sched = db.execute(
-            "SELECT day, away, home, roof, temperature, wind FROM schedule WHERE lg=? AND day>=? AND (away=? OR home=?) ORDER BY day LIMIT 1",
+            "SELECT day, away, home, roof, surface, temperature, wind FROM schedule WHERE lg=? AND day>=? AND (away=? OR home=?) ORDER BY day LIMIT 1",
             (lg, str(cut), club, club),
         ).fetchone()
         game_city = club
         if sched:
-            _, away, home, roof, temp, wind = sched
+            _, away, home, roof, surface, temp, wind = sched
             is_home = 1.0 if home == club else 0.0
             game_city = home
             if opponent is None:
                 opponent = home if away == club else away
+            if surface and any(k in str(surface).lower() for k in ('turf', 'fieldturf', 'matrix', 'astro')):
+                surface_turf = 1.0
             factors.append('Home game' if is_home == 1.0 else f'Road game at {home}')
             if lg == 'NFL' and roof and 'dome' not in str(roof).lower() and 'closed' not in str(roof).lower():
                 try:
@@ -370,27 +399,62 @@ def hidden_context(db, lg, club, opponent, cut, stat, side, rows, opp_mult=1.0):
                     drag = 0.0
                     if w >= 12:
                         drag += min(1.0, (w - 10.0) / 15.0)
-                        factors.append(f'Windy outdoor game ({int(w)} mph)')
+                        factors.append(f'Windy ({int(w)} mph)')
                     if t <= 35:
                         drag += min(0.7, (38.0 - t) / 25.0)
-                        factors.append(f'Cold game ({int(t)}°F)')
-                    # Wind/cold hurts passing, slightly boosts rushing volume
+                        factors.append(f'Cold ({int(t)}°F)')
                     weather_drag = -drag if stat in ('passyd', 'passtd', 'recyd', 'catches', 'att', 'longrec') else (0.35 * drag if stat in ('rushyd', 'rush') else 0.0)
                 except (TypeError, ValueError):
                     pass
 
-        # Rest days & travel distance from most recent recorded game strictly before cut
-        if rows:
-            last_day, last_club, last_opp = rows[0][0], rows[0][1], rows[0][2]
+        # Team schedule congestion, away streak, scoring env & blowout risk
+        tm_games = _team_recent(db, lg, club, cut)
+        if tm_games and cut_d:
             try:
-                gap = (dt.date.fromisoformat(str(cut)) - dt.date.fromisoformat(last_day)).days
-                rest_days = float(max(0, min(gap, 14)))
-                if lg == 'NBA' and gap <= 1:
-                    factors.append('Back-to-back fatigue (0–1d rest)')
-                elif lg == 'NFL' and gap <= 5:
-                    factors.append(f'Short week ({gap}d rest)')
+                gaps = [(cut_d - dt.date.fromisoformat(g[0])).days for g in tm_games]
+                rest_days = float(max(0, min(gaps[0], 14)))
+                g7 = float(sum(1 for d in gaps if d <= 7))
+                g14 = float(sum(1 for d in gaps if d <= 14))
+                if lg == 'NBA' and rest_days <= 1:
+                    factors.append('Back-to-back (0–1d rest)')
+                elif lg == 'NFL' and rest_days <= 5:
+                    factors.append(f'Short week ({int(rest_days)}d rest)')
+                for _, a, h, _, _ in tm_games:
+                    if h == club:
+                        break
+                    away_streak += 1.0
+                if away_streak >= 3:
+                    factors.append(f'{int(away_streak)}-game road stretch')
             except (TypeError, ValueError):
                 pass
+            tm_totals = [ap + hp for _, _, _, ap, hp in tm_games[:6] if ap is not None and hp is not None]
+            tm_wins = sum(1 for _, a, h, ap, hp in tm_games if ap is not None and hp is not None and ((a == club and ap > hp) or (h == club and hp > ap)))
+            tm_wr = tm_wins / len(tm_games)
+            if opponent:
+                op_games = _team_recent(db, lg, opponent, cut)
+                if op_games and cut_d:
+                    try:
+                        op_rest = float(max(0, min((cut_d - dt.date.fromisoformat(op_games[0][0])).days, 14)))
+                        rest_adv = max(-6.0, min(6.0, rest_days - op_rest))
+                    except (TypeError, ValueError):
+                        pass
+                    op_totals = [ap + hp for _, _, _, ap, hp in op_games[:6] if ap is not None and hp is not None]
+                    op_wins = sum(1 for _, a, h, ap, hp in op_games if ap is not None and hp is not None and ((a == opponent and ap > hp) or (h == opponent and hp > ap)))
+                    op_wr = op_wins / len(op_games)
+                    blowout_risk = max(-1.0, min(1.0, tm_wr - op_wr))
+                    if abs(blowout_risk) >= 0.45:
+                        factors.append('Lopsided matchup (blowout risk)')
+                    base_tot = 44.5 if lg == 'NFL' else 226.0
+                    comb_tot = (sum(tm_totals + op_totals) / max(len(tm_totals + op_totals), 1))
+                    scoring_env = max(-0.4, min(0.4, (comb_tot - base_tot) / base_tot))
+                    if scoring_env >= 0.08:
+                        factors.append(f'High-scoring env (~{int(round(comb_tot))} pts)')
+                    elif scoring_env <= -0.08:
+                        factors.append(f'Low-scoring grind (~{int(round(comb_tot))} pts)')
+
+        # Travel distance & timezone shift from player's last recorded venue
+        if rows:
+            last_day, last_club = rows[0][0], rows[0][1]
             prev_row = db.execute(
                 "SELECT home FROM schedule WHERE lg=? AND day=? AND (away=? OR home=?) LIMIT 1",
                 (lg, last_day, last_club, last_club),
@@ -401,10 +465,16 @@ def hidden_context(db, lg, club, opponent, cut, stat, side, rows, opp_mult=1.0):
                 travel_k = min(3.5, dist / 1000.0)
                 if dist >= 1400:
                     factors.append(f'Long trip (~{int(round(dist,-2)):,} mi)')
-            except (KeyError, ValueError):
+                _, _, tz1 = venues.city(lg, prev_city)
+                _, _, tz2 = venues.city(lg, game_city)
+                now = dt.datetime.now(dt.timezone.utc)
+                tz_shift = abs((now.astimezone(tz1).utcoffset() - now.astimezone(tz2).utcoffset()).total_seconds()) / 3600.0
+                if tz_shift >= 2:
+                    factors.append(f'{int(tz_shift)}h timezone shift')
+            except (KeyError, ValueError, TypeError):
                 pass
 
-        # Team injury pressure (number of reported Out / IR / Questionable players)
+        # Team injury pressure (Out / IR / Doubtful count)
         inj = db.execute(
             "SELECT note FROM availability WHERE lg=? AND club=? AND day<=? ORDER BY day DESC LIMIT 1",
             (lg, club, str(cut)),
@@ -415,9 +485,9 @@ def hidden_context(db, lg, club, opponent, cut, stat, side, rows, opp_mult=1.0):
             inj_total = sum(nums)
             inj_count = min(2.0, inj_total / 8.0)
             if inj_total >= 4:
-                factors.append(f'{inj_total} teammates out/IR (extra usage possible)')
+                factors.append(f'{inj_total} teammates out/IR')
 
-    # Workload/usage trend (last 3 games snaps/minutes vs prior average)
+    # Workload trend, efficiency trend & stat volatility (boom/bust risk)
     loads = [float(r[3]) for r in rows if r[3] is not None and float(r[3]) > 0]
     workload_trend = 0.0
     if len(loads) >= 6:
@@ -426,25 +496,50 @@ def hidden_context(db, lg, club, opponent, cut, stat, side, rows, opp_mult=1.0):
         if prior > 0:
             workload_trend = max(-0.5, min(0.5, (recent - prior) / prior))
             if workload_trend >= 0.12:
-                unit = 'snaps' if lg == 'NFL' else 'minutes'
-                factors.append(f'Usage trending up (+{int(round(workload_trend*100))}% {unit})')
+                factors.append(f'Usage up (+{int(round(workload_trend*100))}% {"snaps" if lg=="NFL" else "min"})')
             elif workload_trend <= -0.12:
-                unit = 'snaps' if lg == 'NFL' else 'minutes'
-                factors.append(f'Usage trending down ({int(round(workload_trend*100))}% {unit})')
+                factors.append(f'Usage down ({int(round(workload_trend*100))}% {"snaps" if lg=="NFL" else "min"})')
 
+    eff_trend = 0.0
+    effs = [float(r[4]) / float(r[3]) for r in rows if r[3] is not None and float(r[3]) > 0]
+    if len(effs) >= 6:
+        rec_e = sum(effs[:5]) / 5.0
+        pri_e = sum(effs[5:20]) / len(effs[5:20])
+        if pri_e > 1e-4:
+            eff_trend = max(-0.6, min(0.6, (rec_e - pri_e) / pri_e))
+
+    vals = [float(r[4]) for r in rows]
+    volatility = 0.0
+    if len(vals) >= 5:
+        mu = sum(vals) / len(vals)
+        if mu > 0.1:
+            sd = math.sqrt(sum((v - mu) ** 2 for v in vals) / len(vals))
+            volatility = min(2.5, sd / mu)
+
+    travel_fatigue_ix = travel_k / max(rest_days, 1.0)
     opp_delta = opp_mult - 1.0
-    # Sign features relative to bet direction so Ridge learns consistent over/under effects
     sign = 1.0 if side in ('over', 'yes') else -1.0
     vec = [
         is_home,
         (rest_days - (7.0 if lg == 'NFL' else 2.0)) / (3.0 if lg == 'NFL' else 1.5),
+        rest_adv / 3.0,
+        g7 / 4.0,
+        g14 / 8.0,
+        min(5.0, away_streak) / 3.0,
         travel_k,
-        workload_trend * sign,
-        opp_delta * sign,
-        inj_count * sign,
+        tz_shift / 3.0,
+        travel_fatigue_ix,
+        surface_turf,
         weather_drag * sign,
+        workload_trend * sign,
+        eff_trend * sign,
+        volatility,
+        opp_delta * sign,
+        scoring_env * sign,
+        blowout_risk * sign,
+        inj_count * sign,
     ]
-    return vec, factors[:4]
+    return vec, factors[:5]
 
 
 # ---------- Per-leg statistical model ----------
