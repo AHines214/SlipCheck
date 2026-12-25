@@ -138,10 +138,61 @@ function probTier(p){
   if(p<0.65)return {cls:'c-mid',card:'tier-mid',label:'TOSS-UP'};
   return {cls:'c-good',card:'tier-good',label:'STRONG'};
 }
+function shortLegTitle(l){
+  const teamKinds=['moneyline','spread','puck line','run line','game total'];
+  if(teamKinds.includes(l.stat))return l.player;
+  const sideCap=l.side?l.side[0].toUpperCase()+l.side.slice(1).toLowerCase():'';
+  return `${capName(l.player)} ${sideCap} ${l.line}`;
+}
+function fmtStatTitle(s){
+  if(!s)return '';
+  return s.replace(/\b[a-z]/g,c=>c.toUpperCase());
+}
+function renderSnapshot(r){
+  const legs=r.legs||[];if(!legs.length)return;
+  const sim=r.combo?.sim;
+  const topP=sim?.blended_prob??sim?.correlated_prob??r.combo?.independent_product??(legs.length===1?(legs[0].model?.prob??legs[0].historical_rate??null):null);
+  const st=probTier(topP);
+  const pct=x=>x==null?'—':(100*x).toFixed(x<0.01?2:1)+'%';
+  const oneIn=x=>x>0&&x<1?'~1 in '+Math.max(1,Math.round(1/x)).toLocaleString():'';
+  let good=0,mid=0,bad=0,info=0;
+  for(const l of legs){
+    const p=l.model?.prob??l.historical_rate??null;
+    if(p==null)info++;else if(p<0.45)bad++;else if(p<0.65)mid++;else good++;
+  }
+  const snap=el(out,'article','','snapshot '+st.card);
+  const row=el(snap,'div','','snap-top');
+  const hero=el(row,'div','','snap-hero');
+  el(hero,'strong',topP!=null?pct(topP):'—',st.cls);
+  const sub=oneIn(topP);
+  if(sub)el(hero,'span',sub,'quiet');
+  const counts=el(row,'div','','snap-counts');
+  if(good)el(counts,'span',good+' Strong','badge c-good');
+  if(mid)el(counts,'span',mid+' Toss-up','badge c-mid');
+  if(bad)el(counts,'span',bad+' Weak','badge c-bad');
+  if(info)el(counts,'span',info+' Limited','badge c-info');
+  const strip=el(snap,'div','','snap-pills');
+  legs.forEach((l,idx)=>{
+    const p=l.model?.prob??l.historical_rate??null;
+    const t=probTier(p);
+    const pill=button(strip,`${shortLegTitle(l)}${p!=null?' · '+(100*p).toFixed(0)+'%':''}`,()=>{
+      const target=document.getElementById('leg-'+idx);
+      if(target)target.scrollIntoView({behavior:'smooth',block:'center'});
+    },'snap-pill '+t.cls);
+    pill.title='Jump to '+shortLegTitle(l);
+  });
+  if(lastSlipText){
+    const acts=el(snap,'div','','snap-acts');
+    const addBtn=button(acts,'+ Add another screenshot',()=>{
+      appendMode=true;
+      if(picEl)picEl.click();
+    },'mini-btn');
+    addBtn.title='Merge another screenshot into this slip';
+  }
+}
 function renderCombo(combo){
   if(!combo)return;
   const box=el(out,'article','','combo-top');
-  el(box,'small','SLIP OUTLOOK');
   const grid=el(box,'div','','cards');
   const pct=x=>x==null?'—':(100*x).toFixed(x<0.01?2:1)+'%';
   const oneIn=x=>x>0&&x<1?' (~1 in '+Math.max(1,Math.round(1/x)).toLocaleString()+')':'';
@@ -165,14 +216,14 @@ function renderCombo(combo){
     const realWeak=combo.iffy.filter(x=>x.rate!=null);
     const lowData=combo.iffy.filter(x=>x.rate==null);
     if(realWeak.length){
-      el(box,'small','WEAK & TOSS-UP PICKS (ENOUGH DATA, LOW HIT RATE)','c-bad');
+      el(box,'h3','Needs attention','c-bad');
       table(box,['Pick','Status'],realWeak.map(x=>{
         const t=probTier(x.rate);
         return [td=>{el(td,'span',capLegLabel(x.label),t.cls)},td=>{el(td,'span',x.detail.replace(/\bModel\b/g,'Projected').replace(/\braw\b/g,'past 50'),t.cls)}];
       }))
     }
     if(lowData.length){
-      el(box,'small','LIMITED HISTORY (FEWER GAMES — MORE UNCERTAIN)','c-info');
+      el(box,'h3','Limited history','c-info');
       table(box,['Pick','Why uncertain'],lowData.map(x=>[
         td=>{el(td,'span',capLegLabel(x.label),'c-info')},
         td=>{el(td,'span',x.detail.replace(/\bmodel\b/gi,'projected'),'c-info')}
@@ -182,21 +233,13 @@ function renderCombo(combo){
   const notes=[];
   if(combo.unsupported?.length)notes.push('Not in stats: '+combo.unsupported.map(capLegLabel).join('; '));
   if(notes.length)el(box,'p',notes.join(' · ')+'.','quiet');
-  if(lastSlipText){
-    const addBtn=button(box,'+ Add another screenshot',()=>{
-      appendMode=true;
-      if(picEl)picEl.click();
-    },'pick');
-    addBtn.title='Merge another screenshot into this slip';
-  }
   if(sim?.groups?.length||sim?.top_pairs?.length){
     const topP=sim.groups?.length?Math.min(...sim.groups.map(g=>g.correlated_prob)):sim.correlated_prob;
     const ct=probTier(topP);
     const cbox=el(out,'article','',ct.card);
-    const hdr=el(cbox,'small','CORRELATED PICKS');
-    el(hdr,'span',ct.label,'badge '+ct.cls);
     if(sim.groups?.length){
-      el(cbox,'h3','Correlated groups (all legs in group hit)');
+      const hdr=el(cbox,'h3','Correlated groups');
+      el(hdr,'span',ct.label,'badge '+ct.cls);
       table(cbox,['Group','Correlated chance','vs. Separate','Signal'],sim.groups.map(g=>{
         const gt=probTier(g.correlated_prob);
         return [capLegLabel(g.label),td=>{el(td,'span',pct(g.correlated_prob)+oneIn(g.correlated_prob),gt.cls)},pct(g.independent_prob)+(g.lift?' ('+g.lift.toFixed(2)+'×)':''),td=>{el(td,'span',gt.label,'badge '+gt.cls)}];
@@ -215,58 +258,53 @@ function renderCombo(combo){
 }
 function renderLegs(r){
   out.replaceChildren();msg.textContent=r.summary;
+  renderSnapshot(r);
   renderCombo(r.combo);
-  for(const l of r.legs||[]){
+  const teamKinds=['moneyline','spread','puck line','run line','game total'];
+  (r.legs||[]).forEach((l,idx)=>{
     const md=l.model;
     const refP=md?.prob??l.historical_rate??null;
     const tier=probTier(refP);
     const card=el(out,'article','',tier.card);
-    const top=el(card,'small',[l.league,l.side,l.stat].filter(Boolean).join(' • ').toUpperCase());
-    el(top,'span',tier.label,'badge '+tier.cls);
-    if(l.games<20)el(top,'span','LIMITED DATA ('+l.games+'G)','badge c-info');
-    if(r.legs.length>1&&l.source_line&&lastSlipText){
-      const acts=el(top,'span','','leg-actions');
-      if(l.pid&&l.col){
-        button(acts,'Ladder',async()=>{
-          let box=card.querySelector('.ladder-box');
-          if(box){box.remove();return}
-          box=el(card,'div','','ladder-box');
-          el(box,'small','ALTERNATE LINES','quiet');
-          try{
-            const ld=await api('/ladder',{league:l.league,pid:l.pid,col:l.col,side:l.side,line:l.line,day:todayIso()});
-            if(ld.lines?.length){
-              table(box,['Line','Projected','Past 50g'],ld.lines.map(x=>{
-                const lt=probTier(x.prob);
-                return [(x.current?'▸ ':'')+l.side+' '+x.line,td=>{el(td,'span',x.prob!=null?(100*x.prob).toFixed(1)+'%':'—',lt.cls)},x.raw_rate!=null?(100*x.raw_rate).toFixed(1)+'%':'—'];
-              }));
-            }
-          }catch{el(box,'p','Ladder unavailable.','quiet')}
-        },'mini-btn');
-      }
-      button(acts,'×',()=>{
-        const target=l.source_line.trim().toLowerCase();
-        const kept=lastSlipText.split('\n').filter(ln=>ln.trim().toLowerCase()!==target).join('\n').trim();
-        if(kept)run({},false,kept);
-      },'mini-btn drop');
-    }else if(l.pid&&l.col){
-      const acts=el(top,'span','','leg-actions');
+    card.id='leg-'+idx;
+    const head=el(card,'div','','leg-head');
+    const titleWrap=el(head,'div','','leg-title');
+    const isTeam=teamKinds.includes(l.stat);
+    const mainTxt=isTeam?l.player:capName(l.player);
+    el(titleWrap,'h2',mainTxt,tier.cls);
+    const sideCap=l.side?l.side[0].toUpperCase()+l.side.slice(1).toLowerCase():'';
+    const subParts=isTeam
+      ?[fmtStatTitle(l.stat),l.league]
+      :[`${sideCap} ${l.line} ${fmtStatTitle(l.stat)}`,l.league];
+    const subRow=el(titleWrap,'div',subParts.filter(Boolean).join(' · '),'leg-sub');
+    if(l.games<20)el(subRow,'span','Limited data ('+l.games+'g)','badge c-info');
+    const right=el(head,'div','','leg-right');
+    if(refP!=null)el(right,'span',(100*refP).toFixed(1)+'%','leg-pct '+tier.cls);
+    const acts=el(right,'span','','leg-actions');
+    if(l.pid&&l.col){
       button(acts,'Ladder',async()=>{
         let box=card.querySelector('.ladder-box');
         if(box){box.remove();return}
         box=el(card,'div','','ladder-box');
-        el(box,'small','ALTERNATE LINES','quiet');
+        el(box,'h3','Alternate lines');
         try{
           const ld=await api('/ladder',{league:l.league,pid:l.pid,col:l.col,side:l.side,line:l.line,day:todayIso()});
           if(ld.lines?.length){
             table(box,['Line','Projected','Past 50g'],ld.lines.map(x=>{
               const lt=probTier(x.prob);
-              return [(x.current?'▸ ':'')+l.side+' '+x.line,td=>{el(td,'span',x.prob!=null?(100*x.prob).toFixed(1)+'%':'—',lt.cls)},x.raw_rate!=null?(100*x.raw_rate).toFixed(1)+'%':'—'];
+              return [(x.current?'▸ ':'')+sideCap+' '+x.line,td=>{el(td,'span',x.prob!=null?(100*x.prob).toFixed(1)+'%':'—',lt.cls)},x.raw_rate!=null?(100*x.raw_rate).toFixed(1)+'%':'—'];
             }));
           }
         }catch{el(box,'p','Ladder unavailable.','quiet')}
       },'mini-btn');
     }
-    el(card,'h2',['moneyline','spread','puck line','run line','game total'].includes(l.stat)?l.player:(capName(l.player)+' — '+l.side+' '+l.line+' '+(l.stat||'')));
+    if(r.legs.length>1&&l.source_line&&lastSlipText){
+      button(acts,'×',()=>{
+        const target=l.source_line.trim().toLowerCase();
+        const kept=lastSlipText.split('\n').filter(ln=>ln.trim().toLowerCase()!==target).join('\n').trim();
+        if(kept)run({},false,kept);
+      },'mini-btn drop');
+    }
     if(l.hits==null&&!md){
       el(card,'p','Only '+l.games+' games on record so far — too early for a reliable trend.','c-info');
     }else{
@@ -302,7 +340,7 @@ function renderLegs(r){
         el(card,'p','Hidden factors: '+md.factors.join(' · ')+hd+'.','quiet');
       }
     }
-  }
+  });
 }
 function render(r){
   if(r.legs)return renderLegs(r);
