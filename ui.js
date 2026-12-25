@@ -273,8 +273,32 @@ function renderCombo(combo){
     const ct=probTier(topP);
     const cbox=el(out,'article','',ct.card);
     if(sim.groups?.length){
-      const hdr=el(cbox,'h3','Correlated groups');
+      const hdr=el(cbox,'h3','Correlated groups',ct.cls);
       el(hdr,'span',ct.label,'badge '+ct.cls);
+      const gs=sim.groups.slice().sort((a,b)=>a.correlated_prob-b.correlated_prob);
+      const gWeak=gs.filter(g=>g.correlated_prob<0.45);
+      const gMid=gs.filter(g=>g.correlated_prob>=0.45&&g.correlated_prob<0.65);
+      const gStrong=gs.filter(g=>g.correlated_prob>=0.65).slice().reverse();
+      const fmtG=arr=>arr.slice(0,2).map(g=>`${capLegLabel(g.label)} (${pct(g.correlated_prob)})`).join(', ')+(arr.length>2?` +${arr.length-2} more`:'');
+      const why=[];
+      if(topP<0.45){
+        if(gWeak.length)why.push(`Weak because ${fmtG(gWeak)} ${gWeak.length===1?'is':'are'} unlikely to hit together.`);
+        else why.push(`Weak overall — hard for every leg in the group to clear at once.`);
+      }else if(topP<0.65){
+        if(gMid.length)why.push(`Toss-up because ${fmtG(gMid)} ${gMid.length===1?'sits':'sit'} near a coin flip when paired together.`);
+        else why.push(`Toss-up overall — mixed chances across your same-game stacks.`);
+      }else{
+        if(gStrong.length)why.push(`Strong because ${fmtG(gStrong)} regularly hit${gStrong.length===1?'s':''} together.`);
+        else why.push(`Strong overall — correlated stacks hold up well.`);
+      }
+      const lifts=gs.filter(g=>g.lift!=null);
+      if(lifts.length){
+        const bestL=lifts.reduce((a,b)=>b.lift>a.lift?b:a);
+        const worstL=lifts.reduce((a,b)=>b.lift<a.lift?b:a);
+        if(bestL.lift>=1.08)why.push(`${capLegLabel(bestL.label)} gets a ${bestL.lift.toFixed(2)}× same-game boost.`);
+        if(worstL.lift<=0.92)why.push(`${capLegLabel(worstL.label)} fights itself (${worstL.lift.toFixed(2)}× drag).`);
+      }
+      el(cbox,'p',why.join(' '),'snap-summary');
       table(cbox,['Group','Correlated chance','vs. Separate','Signal'],sim.groups.map(g=>{
         const gt=probTier(g.correlated_prob);
         return [capLegLabel(g.label),td=>{el(td,'span',pct(g.correlated_prob)+oneIn(g.correlated_prob),gt.cls)},pct(g.independent_prob)+(g.lift?' ('+g.lift.toFixed(2)+'×)':''),td=>{el(td,'span',gt.label,'badge '+gt.cls)}];
