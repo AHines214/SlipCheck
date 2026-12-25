@@ -1,5 +1,5 @@
 """Single-user local NBA historical replay. Python 3.10+."""
-import history,players,features,model,extrasports,moneyline
+import history,players,features,model,extrasports,moneyline,scoreboard
 import csv, datetime as dt, json, math, os, pathlib, re, sqlite3, subprocess, sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
@@ -329,14 +329,14 @@ def analyze(db,q):
             try:
                 p=(*parse(s),parse_market_prob(s))
                 legs.append(p)
-                items.append(('prop',p))
+                items.append(('prop',p,s))
             except ValueError:
                 ml=moneyline.parse_team_leg(s)
-                if ml: items.append(('ml',(ml,parse_market_prob(s)))); continue
+                if ml: items.append(('ml',(ml,parse_market_prob(s)),s)); continue
                 sp=moneyline.parse_spread_leg(s)
-                if sp: items.append(('sp',(sp,parse_market_prob(s)))); continue
+                if sp: items.append(('sp',(sp,parse_market_prob(s)),s)); continue
                 tot=moneyline.parse_total_leg(s)
-                if tot: items.append(('tot',(tot,parse_market_prob(s)))); continue
+                if tot: items.append(('tot',(tot,parse_market_prob(s)),s)); continue
                 st=s.strip()
                 if LOOKS_LIKE_LEG.search(st): skipped.append(st)
         if not items:
@@ -345,22 +345,25 @@ def analyze(db,q):
     except ValueError as e: return dict(status='needs_details',summary=str(e))
     reports=[]; joint=None; specs=[]
     active_db=players.active(db)
-    for kind,payload in items:
+    for kind,payload,src_line in items:
         if kind=='ml':
             ml,mkt_p=payload
             report,spec=moneyline.analyze_moneyline(db,ml,cut,mkt_p=mkt_p)
+            report['source_line']=src_line
             reports.append(report)
             if spec: specs.append(spec)
             continue
         if kind=='sp':
             sp,mkt_p=payload
             report,spec=moneyline.analyze_spread(db,sp,cut,mkt_p=mkt_p)
+            report['source_line']=src_line
             reports.append(report)
             if spec: specs.append(spec)
             continue
         if kind=='tot':
             tot,mkt_p=payload
             report,spec=moneyline.analyze_total(db,tot,cut,mkt_p=mkt_p)
+            report['source_line']=src_line
             reports.append(report)
             if spec: specs.append(spec)
             continue
@@ -377,6 +380,7 @@ def analyze(db,q):
             if spec:
                 spec['market_prob']=mkt_p
                 specs.append(spec)
+            report['source_line']=src_line
             reports.append(report)
             continue
         rows=prior_for(db,lg,col,name,cut)
@@ -393,10 +397,11 @@ def analyze(db,q):
                 if spec:
                     spec['market_prob']=mkt_p
                     specs.append(spec)
+                report['source_line']=src_line
                 reports.append(report)
                 continue
         n=len(rows)
-        report=dict(player=name,side=side,line=line,league=lg,stat=label,games=n)
+        report=dict(player=name,side=side,line=line,league=lg,stat=label,games=n,source_line=src_line)
         if mkt_p is not None:
             report['market_prob']=mkt_p
         if active_db:
@@ -405,11 +410,14 @@ def analyze(db,q):
                 nm_row=db.execute("SELECT name FROM box WHERE lg=? AND pid=? ORDER BY day DESC LIMIT 1",(lg,pid)).fetchone()
                 canon=nm_row[0] if nm_row and nm_row[0] else resolved_name
                 report['player']=canon
+                report['pid']=pid
+                report['col']=col
                 fit=model.fit_leg(db,lg,pid,col,side,line,cut)
                 if fit['model_prob'] is not None:
                     pos_row=db.execute("SELECT pos FROM box WHERE lg=? AND pid=? ORDER BY day DESC LIMIT 1",(lg,pid)).fetchone()
                     md=dict(prob=fit['model_prob'],base_prob=fit['base_prob'],hidden_delta=fit['hidden_delta'],
-                        ci95=fit['ci95'],factors=fit['factors'],last10_rate=fit['last10_rate'],club_rate=fit['club_rate'],
+                        ci95=fit['ci95'],factors=fit['factors'],two_stage=fit.get('two_stage'),
+                        last10_rate=fit['last10_rate'],club_rate=fit['club_rate'],
                         club_n=fit['club_n'],club=fit['club'],opp=fit['opponent'],opp_mult=fit['opp_mult'],
                         w_mean=fit['w_mean'],confidence=fit['confidence'])
                     if mkt_p is not None:
@@ -610,10 +618,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(COVERAGE)
         if self.valid() and self.path in ('/screen.json','/style.css','/ui.js'):
             return self.send((ROOT/self.path[1:]).read_bytes(),{'/style.css':'text/css','/ui.js':'text/javascript','/screen.json':'application/json'}[self.path])
-        if self.valid() and self.path in ('/coverage','/games'):
+        if self.valid() and self.path in ('/coverage','/games','/scoreboard'):
             from contextlib import closing
             with closing(connect(ROOT/'history.sqlite')) as db:
                 if self.path=='/coverage': return self.send(history.coverage(db))
+                if self.path=='/scoreboard': return self.send(scoreboard.summary(db))
                 return self.send([dict(zip(history.FIELDS,r)) for r in db.execute('SELECT * FROM results ORDER BY day DESC')])
         if self.valid() and self.path=='/': return self.send((ROOT/'index.html').read_bytes(),'text/html')
         if self.valid() and self.path=='/manual':
@@ -650,16 +659,35 @@ class Handler(BaseHTTPRequestHandler):
                         except (OSError,ValueError,KeyError,IndexError,TypeError): report=None
                         return self.send(report or dict(summary='Forecast unavailable. Only outdoor NFL games in the next 7 days are eligible.'))
                     return self.send(features.analyze(db,ticker))
-            if self.path in ('/analyze','/import'):
+            if self.path in ('/analyze','/import','/ladder'):
                 from links import resolve
                 from contextlib import closing
                 q=json.loads(body)
                 if not isinstance(q,dict): raise ValueError()
                 with closing(connect(':memory:' if demo and self.path=='/analyze' else ROOT/'history.sqlite')) as db:
+                    if self.path=='/ladder':
+                        lg=str(q.get('league','')); pid=str(q.get('pid','')); col=str(q.get('col',''))
+                        side=str(q.get('side','over')); base_line=float(q.get('line',0))
+                        cut=str(q.get('day') or (dt.datetime.now(dt.timezone.utc)-dt.timedelta(hours=6)).date().isoformat())
+                        step=20.0 if col in ('passyd','passrush') else (10.0 if col in ('rushyd','recyd','rushrec','offsnaps','defsnaps') else (5.0 if col in ('pts','pra','pr','pa','ra','longrush','longrec','load') else (2.0 if col in ('reb','ast','tpa','fga','att','rush','comp','catches','targets','tackles') else 1.0)))
+                        lines_out=[]
+                        rows=model.fetch_rows(db,lg,pid,col,cut,limit=50)
+                        for k in (-2,-1,0,1,2):
+                            ln=base_line+k*step
+                            if ln<0.5: continue
+                            fit=model.fit_leg(db,lg,pid,col,side,ln,cut,rows=rows)
+                            lines_out.append(dict(line=ln,prob=fit['model_prob'],raw_rate=fit['raw_rate'],games=fit['games'],current=(k==0)))
+                        return self.send(dict(lines=lines_out))
                     if self.path=='/import':
                         return self.send(resolve(q,db,analyze))
                     if demo: ingest(db,ROOT/'fixture.csv')
-                    return self.send(analyze(db,q))
+                    res=analyze(db,q)
+                    if not demo and res.get('legs'):
+                        try:
+                            d=date(str(q.get('day'))).isoformat() if q.get('day') else (dt.datetime.now(dt.timezone.utc)-dt.timedelta(hours=6)).date().isoformat()
+                            scoreboard.record(db,res['legs'],d)
+                        except Exception: pass
+                    return self.send(res)
             self.send_error(404)
         except ValueError as err:
             self.send(dict(summary=str(err) or 'Check input. Supported images: PNG, JPEG, WEBP, HEIC/HEIF up to 20 MB.'),code=400)
@@ -676,6 +704,10 @@ if __name__=='__main__':
             for lg in ('NBA','NFL'):
                 try:players.update_availability(seed,lg)
                 except Exception as e:print(lg,'availability refresh incomplete',e)
+            try:
+                g=scoreboard.grade(seed)
+                print('Scoreboard graded:',g,'predictions',flush=True)
+            except Exception as e:print('Scoreboard grade skipped:',e)
             sys.exit()
         COVERAGE=dict(games=history.coverage(seed),boxes=players.audit(seed),
             injuries=seed.execute('SELECT lg,min(day),max(day) FROM availability GROUP BY lg').fetchall())

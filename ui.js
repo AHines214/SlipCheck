@@ -224,6 +224,48 @@ function renderLegs(r){
     const top=el(card,'small',[l.league,l.side,l.stat].filter(Boolean).join(' • ').toUpperCase());
     el(top,'span',tier.label,'badge '+tier.cls);
     if(l.games<20)el(top,'span','LIMITED DATA ('+l.games+'G)','badge c-info');
+    if(r.legs.length>1&&l.source_line&&lastSlipText){
+      const acts=el(top,'span','','leg-actions');
+      if(l.pid&&l.col){
+        button(acts,'Ladder',async()=>{
+          let box=card.querySelector('.ladder-box');
+          if(box){box.remove();return}
+          box=el(card,'div','','ladder-box');
+          el(box,'small','ALTERNATE LINES','quiet');
+          try{
+            const ld=await api('/ladder',{league:l.league,pid:l.pid,col:l.col,side:l.side,line:l.line,day:todayIso()});
+            if(ld.lines?.length){
+              table(box,['Line','Projected','Past 50g'],ld.lines.map(x=>{
+                const lt=probTier(x.prob);
+                return [(x.current?'▸ ':'')+l.side+' '+x.line,td=>{el(td,'span',x.prob!=null?(100*x.prob).toFixed(1)+'%':'—',lt.cls)},x.raw_rate!=null?(100*x.raw_rate).toFixed(1)+'%':'—'];
+              }));
+            }
+          }catch{el(box,'p','Ladder unavailable.','quiet')}
+        },'mini-btn');
+      }
+      button(acts,'×',()=>{
+        const target=l.source_line.trim().toLowerCase();
+        const kept=lastSlipText.split('\n').filter(ln=>ln.trim().toLowerCase()!==target).join('\n').trim();
+        if(kept)run({},false,kept);
+      },'mini-btn drop');
+    }else if(l.pid&&l.col){
+      const acts=el(top,'span','','leg-actions');
+      button(acts,'Ladder',async()=>{
+        let box=card.querySelector('.ladder-box');
+        if(box){box.remove();return}
+        box=el(card,'div','','ladder-box');
+        el(box,'small','ALTERNATE LINES','quiet');
+        try{
+          const ld=await api('/ladder',{league:l.league,pid:l.pid,col:l.col,side:l.side,line:l.line,day:todayIso()});
+          if(ld.lines?.length){
+            table(box,['Line','Projected','Past 50g'],ld.lines.map(x=>{
+              const lt=probTier(x.prob);
+              return [(x.current?'▸ ':'')+l.side+' '+x.line,td=>{el(td,'span',x.prob!=null?(100*x.prob).toFixed(1)+'%':'—',lt.cls)},x.raw_rate!=null?(100*x.raw_rate).toFixed(1)+'%':'—'];
+            }));
+          }
+        }catch{el(box,'p','Ladder unavailable.','quiet')}
+      },'mini-btn');
+    }
     el(card,'h2',['moneyline','spread','puck line','run line','game total'].includes(l.stat)?l.player:(capName(l.player)+' — '+l.side+' '+l.line+' '+(l.stat||'')));
     if(l.hits==null&&!md){
       el(card,'p','Only '+l.games+' games on record so far — too early for a reliable trend.','c-info');
@@ -251,6 +293,10 @@ function renderLegs(r){
         l.mean_attempts!=null?l.mean_attempts+' 3PA/game':''
       ].filter(Boolean).join(' · ');
       el(card,'p',extra+'.','quiet');
+      if(md?.two_stage){
+        const ts=md.two_stage;
+        el(card,'p',`Role projection: ~${ts.load} ${ts.unit} × ${ts.rate}/${ts.unit==='min'?'min':'snap'} ≈ ${ts.proj} ${l.stat||''}.`,'quiet');
+      }
       if(md?.factors?.length){
         const hd=md.hidden_delta?` (context shift ${md.hidden_delta>=0?'+':''}${(100*md.hidden_delta).toFixed(1)}%)`:'';
         el(card,'p','Hidden factors: '+md.factors.join(' · ')+hd+'.','quiet');
@@ -353,6 +399,7 @@ async function run(choice={},sample=false,overrideText=null){
     else r=await api('/analyze',{text,day:todayIso(),confirmed:true});
     if(id===serial){
       render(r);
+      if(!sample&&!isUrl&&r.legs?.length)saveRecent(text,r.legs.length);
       input.value='';input.rows=3;
     }
   }catch{if(id===serial)msg.textContent='The request failed. Check your connection and try again.'}
@@ -417,6 +464,44 @@ if(drop){
   ['dragleave','drop'].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.remove('drag')}));
   drop.addEventListener('drop',e=>{const fs=[...(e.dataTransfer?.files||[])].filter(x=>x.type.startsWith('image/')||/\.(heic|heif)$/i.test(x.name));if(fs.length)readImages(fs)});
 }
+const RECENT_KEY='slipcheck_recent_v1';
+function loadRecent(){try{return JSON.parse(localStorage.getItem(RECENT_KEY)||'[]')}catch{return []}}
+function saveRecent(text,count){
+  try{
+    const title=(text.split('\n')[0]||'Slip').trim().slice(0,28);
+    const items=[{title,text,count,ts:Date.now()},...loadRecent().filter(x=>x.text!==text)].slice(0,5);
+    localStorage.setItem(RECENT_KEY,JSON.stringify(items));
+    renderRecent();
+  }catch{}
+}
+function renderRecent(){
+  const box=$('#recent');if(!box)return;box.replaceChildren();
+  const items=loadRecent();if(!items.length)return;
+  el(box,'small','Recent:','quiet');
+  for(const it of items){
+    button(box,`${it.title}${it.count>1?' (+'+(it.count-1)+')':''}`,()=>run({},false,it.text));
+  }
+  button(box,'Clear',()=>{try{localStorage.removeItem(RECENT_KEY)}catch{}renderRecent()});
+}
+renderRecent();
+api('/scoreboard').then(s=>{
+  const area=$('#track');if(!area)return;
+  if(!s.graded){
+    el(area,'p',`${s.total_logged} pick${s.total_logged===1?'':'s'} logged so far. Results grade automatically once games go final.`,'quiet');
+    return;
+  }
+  const kpis=el(area,'div','','cards');
+  for(const [k,v] of [['Graded picks',s.graded],['Hit rate',s.hit_rate!=null?(100*s.hit_rate).toFixed(1)+'%':'—'],['Brier score',s.brier??'—'],['Pending',Math.max(0,s.total_logged-s.graded)]]){
+    const d=el(kpis,'div');el(d,'span',k);el(d,'strong',v);
+  }
+  const tiers=Object.entries(s.by_tier||{});
+  if(tiers.length){
+    table(area,['Tier','Graded','Hit rate','Avg projected'],tiers.map(([t,v])=>[t,v.hits+'/'+v.n,(100*v.hit_rate).toFixed(1)+'%',(100*v.avg_prob).toFixed(1)+'%']));
+  }
+  if(s.recent?.length){
+    table(area,['Date','Pick','Proj.','Result'],s.recent.map(x=>[x.day,x.label,(100*x.prob).toFixed(1)+'%',x.hit?'✓ HIT':'✗ MISS']));
+  }
+}).catch(()=>{});
 api('/database').then(r=>{
   const area=$('#audit');
   table(area,['Season','Finals','Player rows','Teams covered¹','Last box'],r.games.map(g=>{

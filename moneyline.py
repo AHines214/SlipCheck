@@ -12,6 +12,59 @@ import players
 
 UA = {'User-Agent': 'Mozilla/5.0'}
 _STAND_CACHE = {}
+_MLB_WX_CACHE = {}
+
+MLB_DOME_TEAMS = {'TB', 'TOR', 'HOU', 'TEX', 'AZ', 'MIL', 'MIA', 'SEA'}
+MLB_COORDS = {
+    'AZ': (33.445, -112.067), 'ATL': (33.891, -84.468), 'BAL': (39.284, -76.622),
+    'BOS': (42.346, -71.097), 'CHC': (41.948, -87.655), 'CWS': (41.830, -87.634),
+    'CIN': (39.097, -84.507), 'CLE': (41.496, -81.685), 'COL': (39.756, -104.994),
+    'DET': (42.339, -83.049), 'HOU': (29.757, -95.355), 'KC': (39.052, -94.480),
+    'LAA': (33.800, -117.883), 'LAD': (34.074, -118.240), 'MIA': (25.778, -80.220),
+    'MIL': (43.028, -87.971), 'MIN': (44.982, -93.278), 'NYM': (40.757, -73.846),
+    'NYY': (40.829, -73.926), 'ATH': (38.580, -121.514), 'PHI': (39.906, -75.166),
+    'PIT': (40.447, -80.006), 'SD': (32.707, -117.157), 'SF': (37.779, -122.389),
+    'SEA': (47.591, -122.332), 'STL': (38.623, -90.193), 'TB': (27.768, -82.653),
+    'TEX': (32.747, -97.084), 'TOR': (43.641, -79.389), 'WSH': (38.873, -77.007),
+}
+
+
+def _mlb_total_adj(park_team, cut):
+    """Return (run_delta, note) using Coors altitude + free Open-Meteo wind/temp/rain for outdoor parks."""
+    if park_team == 'COL':
+        return 1.35, 'Coors Field altitude (+1.35 runs)'
+    if park_team in MLB_DOME_TEAMS or park_team not in MLB_COORDS:
+        return 0.0, 'Retractable/dome park (weather-neutral)' if park_team in MLB_DOME_TEAMS else ''
+    ck = (park_team, str(cut))
+    if ck in _MLB_WX_CACHE:
+        return _MLB_WX_CACHE[ck]
+    try:
+        cd = dt.date.fromisoformat(str(cut))
+        if abs((cd - dt.datetime.now(dt.timezone.utc).date()).days) > 7:
+            return 0.0, ''
+        lat, lon = MLB_COORDS[park_team]
+        url = (f'https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}'
+               f'&hourly=temperature_2m,wind_speed_10m,precipitation&temperature_unit=fahrenheit'
+               f'&wind_speed_unit=mph&start_date={cd.isoformat()}&end_date={cd.isoformat()}&timezone=UTC')
+        with urllib.request.urlopen(url, timeout=2.5) as r:
+            hr = (json.loads(r.read(150_000)).get('hourly') or {})
+        idx = min(19, len(hr.get('time') or []) - 1) if hr.get('time') else -1
+        if idx < 0:
+            return 0.0, ''
+        temp = float(hr['temperature_2m'][idx])
+        wind = float(hr['wind_speed_10m'][idx])
+        rain = float(hr['precipitation'][idx])
+        delta = 0.0
+        parts = []
+        if temp >= 85: delta += 0.35; parts.append(f'{int(temp)}°F warm')
+        elif temp <= 48: delta -= 0.40; parts.append(f'{int(temp)}°F cold')
+        if wind >= 13: parts.append(f'wind {int(wind)} mph')
+        if rain >= 0.5: delta -= 0.25; parts.append(f'rain {rain:.1f} mm/h')
+        res = (round(delta, 2), f'Park wx ({", ".join(parts)})' if parts else '')
+    except Exception:
+        res = (0.0, '')
+    _MLB_WX_CACHE[ck] = res
+    return res
 
 TEAMS_DATA = json.loads((pathlib.Path(__file__).resolve().parent / 'teams.json').read_text())
 
@@ -658,6 +711,13 @@ def analyze_total(db, info, cut, mkt_p=None):
         exp_t = 0.5 * (tp['tot_pg'] + op['tot_pg'])
         games, hits, raw_wr, l10_wr = min(tp['games'], op['games']), 0, 0.5, 0.5
         factors = [f'Projected total: {exp_t:.2f} {unit}', f'{team}: {tp["tot_pg"]:.2f}/g · {opp}: {op["tot_pg"]:.2f}/g']
+        if lg == 'MLB':
+            adj, wx_note = _mlb_total_adj(opp or team, cut)
+            if adj:
+                exp_t = max(4.0, exp_t + adj)
+                factors[0] = f'Projected total: {exp_t:.2f} {unit}'
+            if wx_note:
+                factors.append(wx_note)
     else:
         def recent_tots(code):
             rows = db.execute("SELECT away_pts + home_pts FROM results WHERE league=? AND (away=? OR home=?) AND day<? ORDER BY day DESC LIMIT 12",

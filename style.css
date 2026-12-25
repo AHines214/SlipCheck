@@ -239,6 +239,15 @@ footer{padding:30px 0 46px;border-top:1px solid rgba(255,255,255,.12)}
 .strip .row{padding:5px 0}
 .strip span{color:var(--quiet)}
 .pick{display:inline-block;margin:4px 6px 6px 0}
+.recent{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:10px 0 0}
+.recent:empty{display:none}
+.recent button{font-size:12px;padding:4px 10px;border-radius:999px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.16);color:var(--quiet)}
+.recent button:hover{color:var(--lime);border-color:rgba(0,245,155,.45)}
+.leg-actions{display:inline-flex;gap:6px;float:right;align-items:center}
+.mini-btn{font-size:11.5px;padding:3px 9px;border-radius:999px;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.18);color:var(--quiet);cursor:pointer}
+.mini-btn:hover{color:var(--lime);border-color:rgba(0,245,155,.5)}
+.mini-btn.drop:hover{color:var(--red);border-color:rgba(255,59,107,.55)}
+.ladder-box{margin-top:10px;padding-top:10px;border-top:1px solid rgba(255,255,255,.1)}
 
 .loading-card{
   margin:22px 0 14px;

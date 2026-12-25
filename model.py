@@ -711,7 +711,7 @@ def hidden_context(db, lg, club, opponent, cut, stat, side, rows, opp_mult=1.0, 
             inj_total = sum(nums)
             inj_count = min(2.0, inj_total / 8.0)
             if inj_total >= 4:
-                factors.append(f'{inj_total} teammates out/IR')
+                factors.append(f'{inj_total} teammates out/IR (usage vacuum)')
 
     # Workload trend, efficiency trend, volatility, form slope, floor consistency, splits, starter trend & H2H
     loads = [float(r[3]) for r in rows if r[3] is not None and float(r[3]) > 0]
@@ -914,6 +914,17 @@ def fit_leg(db, lg, pid, stat, side, threshold, cut, opponent=None, rows=None, u
     else:
         model_prob = adj_prob
 
+    # Two-stage volume x efficiency diagnostic (separates role/opportunity from per-unit rate)
+    two_stage = None
+    lv_pairs = [(float(r[3]), float(r[4]), w) for r, w in zip(rows, weights) if r[3] is not None and float(r[3]) > 0]
+    if len(lv_pairs) >= 6:
+        lws = sum(w for _, _, w in lv_pairs)
+        w_load = sum(ld * w for ld, _, w in lv_pairs) / lws
+        w_eff = sum((vl / ld) * w for ld, vl, w in lv_pairs) / lws
+        if w_load > 0 and w_eff >= 0:
+            unit = 'min' if lg == 'NBA' else 'snaps'
+            two_stage = dict(load=round(w_load, 1), rate=round(w_eff, 3), proj=round(w_load * w_eff * opp_mult, 2), unit=unit)
+
     conf = 'high' if n >= 30 and eff_n >= 10 else ('medium' if n >= 15 else 'low')
     return dict(
         games=n,
@@ -923,6 +934,7 @@ def fit_leg(db, lg, pid, stat, side, threshold, cut, opponent=None, rows=None, u
         hidden_delta=round(hidden_delta, 4),
         ci95=ci95,
         factors=factors,
+        two_stage=two_stage,
         raw_rate=round(raw_rate, 4),
         last10_rate=round(last10_rate, 4),
         last10_n=len(l10),
