@@ -296,6 +296,26 @@ def prior(db,name,cut):
     rows=db.execute('SELECT day,mins,attempts,made FROM games WHERE player=? AND day<? AND available<? AND mins>0 ORDER BY day DESC LIMIT 50',(name,cut,cut)).fetchall()
     return rows if rows else players.prior(db,name,cut)
 
+_ROSTER_CACHE={}
+
+def _active_roster(db,lg,cut):
+    """Cached list of active players (last 450 days) for fast initial/fuzzy OCR matching."""
+    ck=(lg,str(cut)[:7])
+    hit=_ROSTER_CACHE.get(ck)
+    if hit: return hit
+    try:
+        lo=(dt.date.fromisoformat(str(cut))-dt.timedelta(days=450)).isoformat()
+    except ValueError:
+        lo='2024-01-01'
+    rows=db.execute(
+        "SELECT pid, name, lookup, max(day), count(*) FROM box WHERE lg=? AND day>=? AND day<? GROUP BY pid",
+        (lg,lo,str(cut))
+    ).fetchall()
+    if len(rows)>=100:
+        if len(_ROSTER_CACHE)>16: _ROSTER_CACHE.clear()
+        _ROSTER_CACHE[ck]=rows
+    return rows
+
 def find_player_smart(db,lg,name,cut):
     pid=players.find(db,lg,name,cut)
     if pid: return pid,name
@@ -305,11 +325,44 @@ def find_player_smart(db,lg,name,cut):
         alt=m.group(1)+' '+m.group(2)
         pid=players.find(db,lg,alt,cut)
         if pid: return pid,alt
+    if not players.active(db): return None,name
+    cleaned=re.sub(r'\s+',' ',name.strip())
+    key=players.norm(cleaned)
+    if not key: return None,name
+    roster=_active_roster(db,lg,cut)
+    # 1. Abbreviated first initial + last name (e.g., "N. Jokic", "S Curry", "C. Stroud")
+    parts=cleaned.split()
+    if len(parts)==2 and len(re.sub(r'\W','',parts[0]))==1:
+        fi=re.sub(r'\W','',parts[0]).lower()
+        ln=players.norm(parts[1])
+        cands=[r for r in roster if r[2].startswith(fi) and r[2].endswith(ln) and len(r[2])>len(ln)]
+        if len(cands)==1: return cands[0][0],cands[0][1]
+        if cands:
+            # Prefer unambiguous games leader (e.g. established starter)
+            cands.sort(key=lambda r:(r[3],r[4]),reverse=True)
+            if cands[0][4]>=cands[1][4]*1.5: return cands[0][0],cands[0][1]
+    # 2. Unique last name only (e.g., "Jokic", "Mahomes", min 5 chars to avoid ambiguous common names)
+    if len(parts)==1 and len(key)>=5:
+        cands=[r for r in roster if r[2].endswith(key) and (r[1].split()[-1].casefold()==cleaned.casefold() or players.norm(r[1].split()[-1])==key)]
+        if len(cands)==1: return cands[0][0],cands[0][1]
+    # 3. Fuzzy OCR typo match (e.g., "Nikola Jokie", "Nikoia Jokic", "Nikola Joklc")
+    import difflib
+    lookups=[r[2] for r in roster]
+    hits=difflib.get_close_matches(key,lookups,n=2,cutoff=0.80)
+    if hits:
+        s0=difflib.SequenceMatcher(None,key,hits[0]).ratio()
+        s1=difflib.SequenceMatcher(None,key,hits[1]).ratio() if len(hits)>1 else 0.0
+        if len(hits)==1 or s0-s1>=0.04:
+            match=next((r for r in roster if r[2]==hits[0]),None)
+            if match: return match[0],match[1]
     return None,name
 
 def prior_for(db,lg,col,name,cut):
     if lg=='NBA' and col=='triples':
-        return prior(db,name,cut)
+        rows=prior(db,name,cut)
+        if rows: return rows
+        pid,resolved=find_player_smart(db,lg,name,cut)
+        return players.prior(db,resolved,cut) if pid else []
     pid,resolved=find_player_smart(db,lg,name,cut)
     if not pid: return []
     return [(d,load,None,val) for d,load,val in players.prior_stat(db,lg,resolved,col,cut)]
@@ -443,7 +496,7 @@ def analyze(db,q):
             report.update(hits=hits,historical_rate=round(p,4),wilson95=[round(center-radius,4),round(center+radius,4)],
                 first=rows[-1][0],last=rows[0][0],mean_minutes=round(sum(r[1] for r in rows)/n,2),
                 mean_value=round(sum(r[3] for r in rows)/n,2))
-            if lg=='NBA' and col=='triples':
+            if lg=='NBA' and col=='triples' and all(r[2] is not None for r in rows):
                 report['mean_attempts']=round(sum(r[2] for r in rows)/n,2)
         reports.append(report)
     used=[r for r in reports if r.get('historical_rate') is not None]
