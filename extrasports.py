@@ -17,23 +17,29 @@ CREATE TABLE IF NOT EXISTS extra_box(
  mlb_h INT, mlb_hr INT, mlb_rbi INT, mlb_tb INT, mlb_runs INT, mlb_bb INT,
  mlb_so INT, mlb_outs INT, mlb_k INT, mlb_er INT,
  nhl_ppp INT, mlb_sb INT, mlb_ha INT, mlb_bba INT,
+ nhl_ppg INT, nhl_pim INT, nhl_pm INT, nhl_toi REAL, nhl_ga INT, nhl_sa INT,
+ mlb_2b INT, mlb_3b INT, mlb_ab INT, mlb_pa INT, mlb_pitches INT, mlb_hra INT, mlb_bf INT,
  PRIMARY KEY(lg, day, club, pid)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS extra_by_name ON extra_box(lg, lookup, day);
 """
 
-NHL_STATS = {'goals', 'nhl_ast', 'nhl_pts', 'sog', 'saves', 'nhl_ppp'}
-MLB_BAT_STATS = {'mlb_h', 'mlb_hr', 'mlb_rbi', 'mlb_tb', 'mlb_runs', 'mlb_bb', 'mlb_so', 'mlb_sb', 'mlb_hrr', 'mlb_rr'}
-MLB_PIT_STATS = {'mlb_outs', 'mlb_k', 'mlb_er', 'mlb_ha', 'mlb_bba'}
+NHL_STATS = {'goals', 'nhl_ast', 'nhl_pts', 'sog', 'saves', 'nhl_ppp', 'nhl_ppg', 'nhl_pim', 'nhl_pm', 'nhl_toi', 'nhl_ga', 'nhl_sa'}
+MLB_BAT_STATS = {'mlb_h', 'mlb_hr', 'mlb_rbi', 'mlb_tb', 'mlb_runs', 'mlb_bb', 'mlb_so', 'mlb_sb', 'mlb_hrr', 'mlb_rr', 'mlb_1b', 'mlb_2b', 'mlb_3b', 'mlb_ab', 'mlb_pa'}
+MLB_PIT_STATS = {'mlb_outs', 'mlb_k', 'mlb_er', 'mlb_ha', 'mlb_bba', 'mlb_pitches', 'mlb_hra', 'mlb_bf', 'mlb_qs'}
 STAT_COL = {
     'goals': 'goals', 'nhl_ast': 'assists', 'nhl_pts': 'nhl_pts', 'sog': 'sog', 'saves': 'saves',
-    'nhl_ppp': 'nhl_ppp',
+    'nhl_ppp': 'nhl_ppp', 'nhl_ppg': 'nhl_ppg', 'nhl_pim': 'nhl_pim', 'nhl_pm': 'nhl_pm',
+    'nhl_toi': 'nhl_toi', 'nhl_ga': 'nhl_ga', 'nhl_sa': 'nhl_sa',
     'mlb_h': 'mlb_h', 'mlb_hr': 'mlb_hr', 'mlb_rbi': 'mlb_rbi', 'mlb_tb': 'mlb_tb',
     'mlb_runs': 'mlb_runs', 'mlb_bb': 'mlb_bb', 'mlb_so': 'mlb_so', 'mlb_sb': 'mlb_sb',
+    'mlb_2b': 'mlb_2b', 'mlb_3b': 'mlb_3b', 'mlb_ab': 'mlb_ab', 'mlb_pa': 'mlb_pa',
+    'mlb_1b': 'CASE WHEN mlb_h IS NOT NULL AND mlb_2b IS NOT NULL AND mlb_3b IS NOT NULL AND mlb_hr IS NOT NULL THEN mlb_h-mlb_2b-mlb_3b-mlb_hr END',
     'mlb_hrr': 'CASE WHEN mlb_h IS NOT NULL AND mlb_runs IS NOT NULL AND mlb_rbi IS NOT NULL THEN mlb_h+mlb_runs+mlb_rbi END',
     'mlb_rr': 'CASE WHEN mlb_runs IS NOT NULL AND mlb_rbi IS NOT NULL THEN mlb_runs+mlb_rbi END',
     'mlb_outs': 'mlb_outs', 'mlb_k': 'mlb_k', 'mlb_er': 'mlb_er',
-    'mlb_ha': 'mlb_ha', 'mlb_bba': 'mlb_bba',
+    'mlb_ha': 'mlb_ha', 'mlb_bba': 'mlb_bba', 'mlb_pitches': 'mlb_pitches', 'mlb_hra': 'mlb_hra', 'mlb_bf': 'mlb_bf',
+    'mlb_qs': 'CASE WHEN mlb_outs IS NOT NULL AND mlb_er IS NOT NULL THEN CASE WHEN mlb_outs>=18 AND mlb_er<=3 THEN 1 ELSE 0 END END',
 }
 
 
@@ -41,9 +47,13 @@ def ensure_schema(db):
     db.executescript(SCHEMA)
     cols = {r[1] for r in db.execute('PRAGMA table_info(extra_box)')}
     with db:
-        for col in ('nhl_ppp', 'mlb_sb', 'mlb_ha', 'mlb_bba'):
+        for col, typ in [
+            ('nhl_ppp','INT'), ('mlb_sb','INT'), ('mlb_ha','INT'), ('mlb_bba','INT'),
+            ('nhl_ppg','INT'), ('nhl_pim','INT'), ('nhl_pm','INT'), ('nhl_toi','REAL'), ('nhl_ga','INT'), ('nhl_sa','INT'),
+            ('mlb_2b','INT'), ('mlb_3b','INT'), ('mlb_ab','INT'), ('mlb_pa','INT'), ('mlb_pitches','INT'), ('mlb_hra','INT'), ('mlb_bf','INT'),
+        ]:
             if col not in cols:
-                db.execute(f'ALTER TABLE extra_box ADD COLUMN {col} INT')
+                db.execute(f'ALTER TABLE extra_box ADD COLUMN {col} {typ}')
 
 
 def _get(url, timeout=10):
@@ -90,11 +100,19 @@ def fetch_nhl(db, name, cut):
         sog = int(g.get('shots') or 0) if pos != 'G' else None
         saves = int(g.get('shotsAgainst') or 0) - int(g.get('goalsAgainst') or 0) if pos == 'G' and g.get('shotsAgainst') is not None else None
         ppp = int(g.get('powerPlayPoints') or 0) if pos != 'G' else None
+        ppg = int(g.get('powerPlayGoals') or 0) if pos != 'G' else None
+        pim = int(g.get('pim') or 0)
+        pm = int(g.get('plusMinus') or 0) if pos != 'G' else None
+        ga = int(g.get('goalsAgainst') or 0) if pos == 'G' and g.get('goalsAgainst') is not None else None
+        sa = int(g.get('shotsAgainst') or 0) if pos == 'G' and g.get('shotsAgainst') is not None else None
         rows.append(('NHL', day, club, opp, pid, canon, players.norm(canon), pos, load,
-                     goals, ast, pts, sog, saves, *([None] * 10), ppp, None, None, None))
+                     goals, ast, pts, sog, saves, ppp, ppg, pim, pm, load, ga, sa))
     if rows:
         with db:
-            db.executemany('INSERT OR REPLACE INTO extra_box VALUES(' + ','.join('?' * 28) + ')', rows)
+            db.executemany(
+                'INSERT OR REPLACE INTO extra_box(lg,day,club,opponent,pid,name,lookup,pos,load,'
+                'goals,assists,nhl_pts,sog,saves,nhl_ppp,nhl_ppg,nhl_pim,nhl_pm,nhl_toi,nhl_ga,nhl_sa) '
+                'VALUES(' + ','.join('?' * 21) + ')', rows)
     return pid, canon
 
 
@@ -130,26 +148,34 @@ def fetch_mlb(db, name, cut, stat):
             st = s.get('stat') or {}
             if group == 'hitting':
                 ab = int(st.get('atBats') or 0)
-                load = float(st.get('plateAppearances') or ab)
-                rows.append(('MLB', day, club, opp, pid, canon, players.norm(canon), pos, load,
-                             None, None, None, None, None,
+                pa = int(st.get('plateAppearances') or ab)
+                rows.append(('MLB', day, club, opp, pid, canon, players.norm(canon), pos, float(pa),
                              int(st.get('hits') or 0), int(st.get('homeRuns') or 0),
                              int(st.get('rbi') or 0), int(st.get('totalBases') or 0),
                              int(st.get('runs') or 0), int(st.get('baseOnBalls') or 0),
-                             int(st.get('strikeOuts') or 0), None, None, None,
-                             None, int(st.get('stolenBases') or 0), None, None))
+                             int(st.get('strikeOuts') or 0), int(st.get('stolenBases') or 0),
+                             int(st.get('doubles') or 0), int(st.get('triples') or 0), ab, pa))
             else:
                 outs = int(st.get('outs') or 0)
                 rows.append(('MLB', day, club, opp, pid, canon, players.norm(canon), pos, float(outs),
-                             None, None, None, None, None,
-                             None, None, None, None, None, None, None,
                              outs, int(st.get('strikeOuts') or 0), int(st.get('earnedRuns') or 0),
-                             None, None, int(st.get('hits') or 0), int(st.get('baseOnBalls') or 0)))
+                             int(st.get('hits') or 0), int(st.get('baseOnBalls') or 0),
+                             int(st.get('numberOfPitches') or 0), int(st.get('homeRuns') or 0),
+                             int(st.get('battersFaced') or 0)))
         if len(rows) >= 40:
             break
     if rows:
         with db:
-            db.executemany('INSERT OR REPLACE INTO extra_box VALUES(' + ','.join('?' * 28) + ')', rows)
+            if group == 'hitting':
+                db.executemany(
+                    'INSERT OR REPLACE INTO extra_box(lg,day,club,opponent,pid,name,lookup,pos,load,'
+                    'mlb_h,mlb_hr,mlb_rbi,mlb_tb,mlb_runs,mlb_bb,mlb_so,mlb_sb,mlb_2b,mlb_3b,mlb_ab,mlb_pa) '
+                    'VALUES(' + ','.join('?' * 21) + ')', rows)
+            else:
+                db.executemany(
+                    'INSERT OR REPLACE INTO extra_box(lg,day,club,opponent,pid,name,lookup,pos,load,'
+                    'mlb_outs,mlb_k,mlb_er,mlb_ha,mlb_bba,mlb_pitches,mlb_hra,mlb_bf) '
+                    'VALUES(' + ','.join('?' * 17) + ')', rows)
     return pid, canon
 
 

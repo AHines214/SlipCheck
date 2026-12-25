@@ -27,8 +27,11 @@ def load_params(lg):
             pass
     return params
 
-COUNT_STATS = {'triples', 'tpa', 'fga', 'fta', 'tov', 'oreb', 'passtd', 'rushtd', 'rectd', 'anytd', 'totaltd', 'catches', 'rush', 'att', 'targets', 'offsnaps', 'defsnaps'}
-YARD_STATS = {'passyd', 'rushyd', 'recyd', 'rushrec', 'passrush', 'longrush', 'longrec', 'pts', 'reb', 'ast', 'pra', 'pr', 'pa', 'ra', 'load'}
+COUNT_STATS = {'triples', 'tpa', 'fga', 'fta', 'tov', 'oreb', 'dreb', 'stl', 'blk', 'stocks', 'fgm', 'ftm', 'pf', 'dd', 'trd',
+               'passtd', 'rushtd', 'rectd', 'anytd', 'totaltd', 'catches', 'rush', 'att', 'targets', 'comp', 'ints', 'sacks_taken',
+               'pass_fd', 'rush_fd', 'rec_fd', 'fuml', 'fgm_k', 'fg_att', 'patm', 'offsnaps', 'defsnaps',
+               'def_sacks', 'tkl_solo', 'tkl_ast', 'tackles', 'tfl', 'def_int', 'pdef', 'qb_hits', 'ff'}
+YARD_STATS = {'passyd', 'rushyd', 'recyd', 'rushrec', 'passrush', 'longrush', 'longrec', 'fg_long', 'kick_pts', 'pts', 'reb', 'ast', 'pra', 'pr', 'pa', 'ra', 'load', 'pm'}
 
 
 # ---------- Math helpers (pure stdlib) ----------
@@ -948,7 +951,18 @@ def prior_corr(a, b):
     if same_player:
         if s1 == {'ml', 'spread'}: return 0.82
         if s1 == {'passyd', 'passtd'}: return 0.52
+        if s1 == {'passyd', 'comp'}: return 0.80
+        if s1 == {'comp', 'att'}: return 0.82
         if s1 == {'passyd', 'att'}: return 0.62
+        if s1 == {'def_sacks', 'qb_hits'}: return 0.68
+        if s1 == {'def_sacks', 'tfl'}: return 0.62
+        if s1 == {'tackles', 'tkl_solo'}: return 0.82
+        if s1 == {'fgm_k', 'kick_pts'}: return 0.90
+        if s1 == {'patm', 'kick_pts'}: return 0.45
+        if s1 == {'stl', 'stocks'} or s1 == {'blk', 'stocks'}: return 0.68
+        if s1 == {'dd', 'pts'} or s1 == {'dd', 'reb'} or s1 == {'dd', 'ast'}: return 0.45
+        if s1 == {'reb', 'dreb'}: return 0.88
+        if s1 == {'fgm', 'pts'}: return 0.88
         if s1 == {'rushyd', 'rush'}: return 0.72
         if s1 == {'rushyd', 'rushrec'}: return 0.78
         if s1 == {'recyd', 'rushrec'}: return 0.72

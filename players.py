@@ -14,6 +14,10 @@ CREATE TABLE IF NOT EXISTS box(
  load INT, pts INT, reb INT, ast INT, triples INT, tpa INT, fga INT, fta INT, tov INT, oreb INT, starter INT,
  passyd INT, rushyd INT, recyd INT, catches INT, att INT, rush INT, targets INT, offensive INT, defensive INT,
  passtd INT, rushtd INT, rectd INT, longrush INT, longrec INT,
+ stl INT, blk INT, fgm INT, ftm INT, dreb INT, pf INT, pm INT,
+ comp INT, ints INT, sacks_taken INT, pass_fd INT, rush_fd INT, rec_fd INT, fuml INT,
+ fgm_k INT, fg_att INT, patm INT, fg_long INT,
+ def_sacks REAL, tkl_solo INT, tkl_ast INT, tfl REAL, def_int INT, pdef INT, qb_hits INT, ff INT,
  PRIMARY KEY(lg,day,club,pid)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS by_team ON box(lg,club,day);
 CREATE INDEX IF NOT EXISTS by_name ON box(lg,lookup,day);
@@ -83,7 +87,10 @@ def load_season(db,lg,year,source,boxes,snaps=None):
     migrate(db)
     with db:
         db.executemany('INSERT OR REPLACE INTO schedule VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',schedule)
-        db.executemany('INSERT OR REPLACE INTO box VALUES('+','.join('?'*33)+')',records)
+        db.executemany(
+            'INSERT OR REPLACE INTO box(lg,day,club,opponent,pid,name,lookup,pos,load,pts,reb,ast,triples,tpa,fga,fta,tov,oreb,starter,'
+            'passyd,rushyd,recyd,catches,att,rush,targets,offensive,defensive,passtd,rushtd,rectd,longrush,longrec) '
+            'VALUES('+','.join('?'*33)+')',records)
     print(lg,year,len(records),'player lines •',len({tuple(r[1:4]) for r in records}),'of',len(valid),'team games',flush=True)
 
 def fetch(url):
@@ -138,6 +145,7 @@ def refresh(db):
                 if lg=='NBA':load_season(db,lg,y,list(fetch(history.NBA.format(y+1))),fetch(NBA.format(y+1)))
                 else:load_season(db,lg,y,list(fetch(history.NFL)),fetch(NFL.format(y)),fetch(SNAPS.format(y)))
             if lg=='NFL':refresh_longs(db,years)
+            refresh_extra_stats(db,years,leagues=(lg,))
         except Exception as err:print(lg,'player refresh incomplete:',err,flush=True)
 
 def active(db):
@@ -155,21 +163,93 @@ def prior(db,name,cut):
     if not pid:return []
     return db.execute("SELECT day,load,tpa,triples FROM box WHERE lg='NBA' AND pid=? AND day<? ORDER BY day DESC LIMIT 50",(pid,cut)).fetchall()
 
+EXTRA_NBA_COLS = [('stl','INT'),('blk','INT'),('fgm','INT'),('ftm','INT'),('dreb','INT'),('pf','INT'),('pm','INT')]
+EXTRA_NFL_COLS = [('comp','INT'),('ints','INT'),('sacks_taken','INT'),('pass_fd','INT'),('rush_fd','INT'),('rec_fd','INT'),
+                  ('fuml','INT'),('fgm_k','INT'),('fg_att','INT'),('patm','INT'),('fg_long','INT'),
+                  ('def_sacks','REAL'),('tkl_solo','INT'),('tkl_ast','INT'),('tfl','REAL'),('def_int','INT'),
+                  ('pdef','INT'),('qb_hits','INT'),('ff','INT')]
+
 def migrate(db):
     cols={r[1] for r in db.execute('PRAGMA table_info(box)')}
     if not cols:return
     with db:
         for col in ('passtd','rushtd','rectd','longrush','longrec'):
             if col not in cols:db.execute(f'ALTER TABLE box ADD COLUMN {col} INT')
+        for col,typ in EXTRA_NBA_COLS+EXTRA_NFL_COLS:
+            if col not in cols:db.execute(f'ALTER TABLE box ADD COLUMN {col} {typ}')
+
+def _num_opt(r,k,real=False):
+    v=r.get(k)
+    if v in ('','NA',None): return None
+    try: return float(v) if real else int(float(v))
+    except ValueError: return None
+
+def refresh_extra_stats(db,years,leagues=('NBA','NFL')):
+    """Backfill/refresh steals, blocks, FGM/FTM, completions, INTs, sacks, tackles, kickers, 1st downs, fumbles."""
+    migrate(db)
+    if 'NBA' in leagues:
+        for y in years:
+            try:
+                rows=[]
+                for r in fetch(NBA.format(y+1)):
+                    if r['did_not_play'].lower()!='false' or not r['athlete_id']: continue
+                    t=history.team('NBA',r['team_abbreviation'])
+                    rows.append((_num_opt(r,'steals'),_num_opt(r,'blocks'),_num_opt(r,'field_goals_made'),
+                                 _num_opt(r,'free_throws_made'),_num_opt(r,'defensive_rebounds'),
+                                 _num_opt(r,'fouls'),_num_opt(r,'plus_minus'),r['game_date'],t,r['athlete_id']))
+                with db:
+                    db.executemany("UPDATE box SET stl=?,blk=?,fgm=?,ftm=?,dreb=?,pf=?,pm=? WHERE lg='NBA' AND day=? AND club=? AND pid=?",rows)
+                print(f'NBA {y} extra stats updated: {len(rows)} rows',flush=True)
+            except Exception as err:
+                print(f'NBA {y} extra stats skipped:',err,flush=True)
+    if 'NFL' in leagues:
+        for y in years:
+            try:
+                src=list(fetch(history.NFL))
+                days={r['game_id']:r['gameday'] for r in src if int(r['season'])==y}
+                rows=[]
+                for r in fetch(NFL.format(y)):
+                    if r['season_type']!='REG' or r['game_id'] not in days or not r['player_id']: continue
+                    d=days[r['game_id']]; t=history.team('NFL',r['team'])
+                    rows.append((
+                        _num_opt(r,'completions'),_num_opt(r,'passing_interceptions'),_num_opt(r,'sacks_suffered'),
+                        _num_opt(r,'passing_first_downs'),_num_opt(r,'rushing_first_downs'),_num_opt(r,'receiving_first_downs'),
+                        _num_opt(r,'fumbles_lost_total'),_num_opt(r,'fg_made'),_num_opt(r,'fg_att'),
+                        _num_opt(r,'pat_made'),_num_opt(r,'fg_long'),
+                        _num_opt(r,'def_sacks',True),_num_opt(r,'def_tackles_solo'),
+                        _num_opt(r,'def_tackles_with_assist') or _num_opt(r,'def_tackle_assists'),
+                        _num_opt(r,'def_tackles_for_loss',True),_num_opt(r,'def_interceptions'),
+                        _num_opt(r,'def_pass_defended'),_num_opt(r,'def_qb_hits'),_num_opt(r,'def_fumbles_forced'),
+                        d,t,r['player_id'],
+                    ))
+                with db:
+                    db.executemany(
+                        "UPDATE box SET comp=?,ints=?,sacks_taken=?,pass_fd=?,rush_fd=?,rec_fd=?,fuml=?,"
+                        "fgm_k=?,fg_att=?,patm=?,fg_long=?,def_sacks=?,tkl_solo=?,tkl_ast=?,tfl=?,def_int=?,pdef=?,qb_hits=?,ff=? "
+                        "WHERE lg='NFL' AND day=? AND club=? AND pid=?",rows)
+                print(f'NFL {y} extra stats updated: {len(rows)} rows',flush=True)
+            except Exception as err:
+                print(f'NFL {y} extra stats skipped:',err,flush=True)
 
 STAT_SQL={'pts':'pts','reb':'reb','ast':'ast','triples':'triples',
           'tpa':'tpa','fga':'fga','fta':'fta','tov':'tov','oreb':'oreb','load':'load',
+          'stl':'stl','blk':'blk','fgm':'fgm','ftm':'ftm','dreb':'dreb','pf':'pf','pm':'pm',
+          'stocks':'CASE WHEN stl IS NOT NULL AND blk IS NOT NULL THEN stl+blk END',
+          'dd':'CASE WHEN pts IS NOT NULL AND reb IS NOT NULL AND ast IS NOT NULL THEN CASE WHEN ((pts>=10)+(reb>=10)+(ast>=10)+(COALESCE(stl,0)>=10)+(COALESCE(blk,0)>=10))>=2 THEN 1 ELSE 0 END END',
+          'trd':'CASE WHEN pts IS NOT NULL AND reb IS NOT NULL AND ast IS NOT NULL THEN CASE WHEN ((pts>=10)+(reb>=10)+(ast>=10)+(COALESCE(stl,0)>=10)+(COALESCE(blk,0)>=10))>=3 THEN 1 ELSE 0 END END',
           'pra':'CASE WHEN pts IS NOT NULL AND reb IS NOT NULL AND ast IS NOT NULL THEN pts+reb+ast END',
           'pr':'CASE WHEN pts IS NOT NULL AND reb IS NOT NULL THEN pts+reb END',
           'pa':'CASE WHEN pts IS NOT NULL AND ast IS NOT NULL THEN pts+ast END',
           'ra':'CASE WHEN reb IS NOT NULL AND ast IS NOT NULL THEN reb+ast END',
           'passyd':'passyd','rushyd':'rushyd','recyd':'recyd','catches':'catches',
           'att':'att','rush':'rush','targets':'targets',
+          'comp':'comp','ints':'ints','sacks_taken':'sacks_taken',
+          'pass_fd':'pass_fd','rush_fd':'rush_fd','rec_fd':'rec_fd','fuml':'fuml',
+          'fgm_k':'fgm_k','fg_att':'fg_att','patm':'patm','fg_long':'fg_long',
+          'kick_pts':'CASE WHEN fgm_k IS NOT NULL AND patm IS NOT NULL THEN 3*fgm_k+patm END',
+          'def_sacks':'def_sacks','tkl_solo':'tkl_solo','tkl_ast':'tkl_ast',
+          'tackles':'CASE WHEN tkl_solo IS NOT NULL THEN tkl_solo+COALESCE(tkl_ast,0) END',
+          'tfl':'tfl','def_int':'def_int','pdef':'pdef','qb_hits':'qb_hits','ff':'ff',
           'rushrec':'CASE WHEN rushyd IS NOT NULL AND recyd IS NOT NULL THEN rushyd+recyd END',
           'passrush':'CASE WHEN passyd IS NOT NULL AND rushyd IS NOT NULL THEN passyd+rushyd END',
           'passtd':'passtd','rushtd':'rushtd','rectd':'rectd',
