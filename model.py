@@ -953,11 +953,12 @@ def fit_leg(db, lg, pid, stat, side, threshold, cut, opponent=None, rows=None, u
 
 def prior_corr(a, b):
     """Conservative domain prior correlation on raw stat values for legs in the same game."""
-    if a['game'] and b['game'] and a['game'] != b['game']:
-        return 0.0
     if a['lg'] != b['lg']:
         return 0.0
-    same_player = (a['pid'] == b['pid'])
+    same_player = bool(a.get('pid') and b.get('pid') and a['pid'] == b['pid'])
+    same_game = bool(a.get('game') and b.get('game') and a['game'] == b['game'])
+    if not same_player and not same_game:
+        return 0.0
     same_team = (a['club'] == b['club'])
     s1, s2 = {a['stat'], b['stat']}, (a['stat'], b['stat'])
     if same_player:
@@ -1063,19 +1064,29 @@ def simulate_combo(db, leg_specs, side='yes', allowed_misses=0, n_sims=4000, see
     else:
         indep_parent = indep
 
-    # Build pairwise signed outcome correlation matrix
-    maps = [{r[0]: float(r[4]) for r in (l.get('rows') or [])} for l in usable]
+    # Key empirical game logs by (day, sorted_matchup) — NEVER correlate unrelated teams sharing a calendar date!
+    maps = [
+        {(r[0], '|'.join(sorted([str(r[1]), str(r[2])]))): float(r[4]) for r in (l.get('rows') or [])}
+        for l in usable
+    ]
     signs = [1.0 if l['side'] in ('over', 'yes') else -1.0 for l in usable]
     R = [[1.0 if i == j else 0.0 for j in range(k)] for i in range(k)]
     pairs = []
     for i in range(k):
         for j in range(i + 1, k):
-            prior_r = prior_corr(usable[i], usable[j])
+            a, b = usable[i], usable[j]
+            same_lg = (a.get('lg') == b.get('lg'))
+            same_player = bool(a.get('pid') and b.get('pid') and a['pid'] == b['pid'])
+            same_game = bool(same_lg and a.get('game') and b.get('game') and a['game'] == b['game'])
+            # Strict independence for legs in different games or different sports!
+            if not same_lg or (not same_player and not same_game):
+                continue
+            prior_r = prior_corr(a, b)
             common = set(maps[i]) & set(maps[j])
             emp_n = len(common)
             if emp_n >= 10:
-                xs = [maps[i][d] for d in common]
-                ys = [maps[j][d] for d in common]
+                xs = [maps[i][gk] for gk in common]
+                ys = [maps[j][gk] for gk in common]
                 emp_r = spearman(xs, ys)
                 # Shrink empirical Spearman toward domain prior (25 pseudo-games)
                 raw_r = (emp_n * emp_r + 25.0 * prior_r) / (emp_n + 25.0)
@@ -1087,7 +1098,7 @@ def simulate_combo(db, leg_specs, side='yes', allowed_misses=0, n_sims=4000, see
             R[i][j] = R[j][i] = signed_r
             if abs(signed_r) >= 0.12:
                 pairs.append(dict(
-                    pair=f"{usable[i]['label']} ↔ {usable[j]['label']}",
+                    pair=f"{a['label']} ↔ {b['label']}",
                     corr=round(signed_r, 2),
                     source=src,
                 ))
