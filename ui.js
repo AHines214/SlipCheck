@@ -161,6 +161,7 @@ function renderSnapshot(r){
     if(p==null)info++;else if(p<0.45)bad++;else if(p<0.65)mid++;else good++;
   }
   const snap=el(out,'article','','snapshot '+st.card);
+  el(snap,'h2','Parlay Snapshot','snap-title '+st.cls);
   const row=el(snap,'div','','snap-top');
   const hero=el(row,'div','','snap-hero');
   el(hero,'strong',topP!=null?pct(topP):'—',st.cls);
