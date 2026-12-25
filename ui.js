@@ -182,6 +182,13 @@ function renderCombo(combo){
   const notes=[];
   if(combo.unsupported?.length)notes.push('Not in stats: '+combo.unsupported.map(capLegLabel).join('; '));
   if(notes.length)el(box,'p',notes.join(' · ')+'.','quiet');
+  if(lastSlipText){
+    const addBtn=button(box,'+ Add another screenshot',()=>{
+      appendMode=true;
+      if(picEl)picEl.click();
+    },'pick');
+    addBtn.title='Merge another screenshot into this slip';
+  }
   if(sim?.groups?.length||sim?.top_pairs?.length){
     const topP=sim.groups?.length?Math.min(...sim.groups.map(g=>g.correlated_prob)):sim.correlated_prob;
     const ct=probTier(topP);
@@ -329,18 +336,20 @@ async function shrinkImage(file){
     return blob||file;
   }catch{return file}
 }
-let serial=0, lastUrl='';
+let serial=0, lastUrl='', lastSlipText='', appendMode=false;
 async function run(choice={},sample=false,overrideText=null){
   const isChoice=Object.keys(choice).length>0;
   const text=(overrideText??(isChoice?lastUrl:input.value)).trim();
   if(!sample&&!text){msg.textContent='Paste a link, slip text, or screenshot first.';return}
-  if(!sample&&(isChoice||isSingleUrl(text)))lastUrl=text;
+  const isUrl=isChoice||isSingleUrl(text);
+  if(!sample&&isUrl){lastUrl=text;lastSlipText=''}
+  else if(!sample){lastSlipText=text}
   const id=++serial;out.replaceChildren();msg.textContent='';
-  setBusy(true,'Checking Slip',isSingleUrl(text)?'Fetching market details & running model…':'Running correlated model…');
+  setBusy(true,'Checking Slip',isUrl?'Fetching market details & running model…':'Running correlated model…');
   try{
     let r;
     if(sample)r=await api('/example',{});
-    else if(isChoice||isSingleUrl(text))r=await api('/import',{url:text,...choice});
+    else if(isUrl)r=await api('/import',{url:text,...choice});
     else r=await api('/analyze',{text,day:todayIso(),confirmed:true});
     if(id===serial){
       render(r);
@@ -366,10 +375,12 @@ function dedupeLines(chunks){
 }
 async function readImages(fileList){
   const files=[...fileList].filter(Boolean);
+  const merging=appendMode&&Boolean(lastSlipText);
+  appendMode=false;
   if(!files.length)return;
   const id=++serial;out.replaceChildren();msg.textContent='';
-  const total=files.length, chunks=[]; let lastErr='';
-  setBusy(true,'Checking Slip',total>1?`Reading screenshot 1 of ${total}…`:'Reading screenshot…');
+  const total=files.length, chunks=merging?[lastSlipText]:[]; let lastErr='';
+  setBusy(true,'Checking Slip',total>1?`Reading screenshot 1 of ${total}…`:(merging?'Adding screenshot to slip…':'Reading screenshot…'));
   try{
     for(let i=0;i<total;i++){
       if(id!==serial)return;
@@ -398,7 +409,9 @@ input.onpaste=e=>{
   const text=e.clipboardData.getData('text');
   if(isSingleUrl(text)){e.preventDefault();input.value=text.trim();run()}
 };
-if(picEl)picEl.onchange=()=>{if(picEl.files.length)readImages(picEl.files);picEl.value=''};
+if(picEl)picEl.onchange=()=>{if(picEl.files.length)readImages(picEl.files);else appendMode=false;picEl.value=''};
+const topFileBtn=document.querySelector('.filebtn');
+if(topFileBtn)topFileBtn.addEventListener('click',()=>{appendMode=false});
 if(drop){
   ['dragenter','dragover'].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.add('drag')}));
   ['dragleave','drop'].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.remove('drag')}));
