@@ -81,6 +81,8 @@ STATS={
     'saves':('NHL','saves','saves'),'goalie saves':('NHL','saves','saves'),
     'nhl points':('NHL','nhl_pts','points'),'hockey points':('NHL','nhl_pts','points'),
     'nhl assists':('NHL','nhl_ast','assists'),'hockey assists':('NHL','nhl_ast','assists'),
+    'power play points':('NHL','nhl_ppp','power play points'),'pp points':('NHL','nhl_ppp','power play points'),
+    'ppp':('NHL','nhl_ppp','power play points'),
     # MLB (baseball)
     'hits':('MLB','mlb_h','hits'),'hit':('MLB','mlb_h','hits'),
     'home runs':('MLB','mlb_hr','home runs'),'home run':('MLB','mlb_hr','home runs'),'hr':('MLB','mlb_hr','home runs'),'hrs':('MLB','mlb_hr','home runs'),
@@ -88,10 +90,15 @@ STATS={
     'total bases':('MLB','mlb_tb','total bases'),'tb':('MLB','mlb_tb','total bases'),
     'runs':('MLB','mlb_runs','runs'),'runs scored':('MLB','mlb_runs','runs'),
     'walks':('MLB','mlb_bb','walks'),'bb':('MLB','mlb_bb','walks'),
+    'stolen bases':('MLB','mlb_sb','stolen bases'),'sb':('MLB','mlb_sb','stolen bases'),
+    'hits + runs + rbis':('MLB','mlb_hrr','H+R+RBI'),'hits+runs+rbis':('MLB','mlb_hrr','H+R+RBI'),
+    'h+r+rbi':('MLB','mlb_hrr','H+R+RBI'),'h + r + rbi':('MLB','mlb_hrr','H+R+RBI'),
     'batter strikeouts':('MLB','mlb_so','batter strikeouts'),
     'strikeouts':('MLB','mlb_k','strikeouts'),'ks':('MLB','mlb_k','strikeouts'),'pitcher strikeouts':('MLB','mlb_k','strikeouts'),
     'outs':('MLB','mlb_outs','outs recorded'),'pitching outs':('MLB','mlb_outs','outs recorded'),'outs recorded':('MLB','mlb_outs','outs recorded'),
     'earned runs':('MLB','mlb_er','earned runs'),'er':('MLB','mlb_er','earned runs'),
+    'hits allowed':('MLB','mlb_ha','hits allowed'),'pitcher hits allowed':('MLB','mlb_ha','hits allowed'),
+    'walks allowed':('MLB','mlb_bba','walks allowed'),'pitcher walks':('MLB','mlb_bba','walks allowed'),
 }
 STAT_RE='|'.join(re.escape(k) for k in sorted(STATS,key=len,reverse=True))
 SIDE_MAP={'over':'over','higher':'over','more':'over','o':'over','under':'under','lower':'under','less':'under','u':'under'}

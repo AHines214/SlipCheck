@@ -16,24 +16,33 @@ CREATE TABLE IF NOT EXISTS extra_box(
  goals INT, assists INT, nhl_pts INT, sog INT, saves INT,
  mlb_h INT, mlb_hr INT, mlb_rbi INT, mlb_tb INT, mlb_runs INT, mlb_bb INT,
  mlb_so INT, mlb_outs INT, mlb_k INT, mlb_er INT,
+ nhl_ppp INT, mlb_sb INT, mlb_ha INT, mlb_bba INT,
  PRIMARY KEY(lg, day, club, pid)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS extra_by_name ON extra_box(lg, lookup, day);
 """
 
-NHL_STATS = {'goals', 'nhl_ast', 'nhl_pts', 'sog', 'saves'}
-MLB_BAT_STATS = {'mlb_h', 'mlb_hr', 'mlb_rbi', 'mlb_tb', 'mlb_runs', 'mlb_bb', 'mlb_so'}
-MLB_PIT_STATS = {'mlb_outs', 'mlb_k', 'mlb_er'}
+NHL_STATS = {'goals', 'nhl_ast', 'nhl_pts', 'sog', 'saves', 'nhl_ppp'}
+MLB_BAT_STATS = {'mlb_h', 'mlb_hr', 'mlb_rbi', 'mlb_tb', 'mlb_runs', 'mlb_bb', 'mlb_so', 'mlb_sb', 'mlb_hrr'}
+MLB_PIT_STATS = {'mlb_outs', 'mlb_k', 'mlb_er', 'mlb_ha', 'mlb_bba'}
 STAT_COL = {
     'goals': 'goals', 'nhl_ast': 'assists', 'nhl_pts': 'nhl_pts', 'sog': 'sog', 'saves': 'saves',
+    'nhl_ppp': 'nhl_ppp',
     'mlb_h': 'mlb_h', 'mlb_hr': 'mlb_hr', 'mlb_rbi': 'mlb_rbi', 'mlb_tb': 'mlb_tb',
-    'mlb_runs': 'mlb_runs', 'mlb_bb': 'mlb_bb', 'mlb_so': 'mlb_so',
+    'mlb_runs': 'mlb_runs', 'mlb_bb': 'mlb_bb', 'mlb_so': 'mlb_so', 'mlb_sb': 'mlb_sb',
+    'mlb_hrr': 'CASE WHEN mlb_h IS NOT NULL AND mlb_runs IS NOT NULL AND mlb_rbi IS NOT NULL THEN mlb_h+mlb_runs+mlb_rbi END',
     'mlb_outs': 'mlb_outs', 'mlb_k': 'mlb_k', 'mlb_er': 'mlb_er',
+    'mlb_ha': 'mlb_ha', 'mlb_bba': 'mlb_bba',
 }
 
 
 def ensure_schema(db):
     db.executescript(SCHEMA)
+    cols = {r[1] for r in db.execute('PRAGMA table_info(extra_box)')}
+    with db:
+        for col in ('nhl_ppp', 'mlb_sb', 'mlb_ha', 'mlb_bba'):
+            if col not in cols:
+                db.execute(f'ALTER TABLE extra_box ADD COLUMN {col} INT')
 
 
 def _get(url, timeout=10):
@@ -79,11 +88,12 @@ def fetch_nhl(db, name, cut):
         pts = int(g.get('points') or 0) if pos != 'G' else None
         sog = int(g.get('shots') or 0) if pos != 'G' else None
         saves = int(g.get('shotsAgainst') or 0) - int(g.get('goalsAgainst') or 0) if pos == 'G' and g.get('shotsAgainst') is not None else None
+        ppp = int(g.get('powerPlayPoints') or 0) if pos != 'G' else None
         rows.append(('NHL', day, club, opp, pid, canon, players.norm(canon), pos, load,
-                     goals, ast, pts, sog, saves, *([None] * 10)))
+                     goals, ast, pts, sog, saves, *([None] * 10), ppp, None, None, None))
     if rows:
         with db:
-            db.executemany('INSERT OR REPLACE INTO extra_box VALUES(' + ','.join('?' * 24) + ')', rows)
+            db.executemany('INSERT OR REPLACE INTO extra_box VALUES(' + ','.join('?' * 28) + ')', rows)
     return pid, canon
 
 
@@ -125,29 +135,32 @@ def fetch_mlb(db, name, cut, stat):
                              int(st.get('hits') or 0), int(st.get('homeRuns') or 0),
                              int(st.get('rbi') or 0), int(st.get('totalBases') or 0),
                              int(st.get('runs') or 0), int(st.get('baseOnBalls') or 0),
-                             int(st.get('strikeOuts') or 0), None, None, None))
+                             int(st.get('strikeOuts') or 0), None, None, None,
+                             None, int(st.get('stolenBases') or 0), None, None))
             else:
                 outs = int(st.get('outs') or 0)
                 rows.append(('MLB', day, club, opp, pid, canon, players.norm(canon), pos, float(outs),
                              None, None, None, None, None,
                              None, None, None, None, None, None, None,
-                             outs, int(st.get('strikeOuts') or 0), int(st.get('earnedRuns') or 0)))
+                             outs, int(st.get('strikeOuts') or 0), int(st.get('earnedRuns') or 0),
+                             None, None, int(st.get('hits') or 0), int(st.get('baseOnBalls') or 0)))
         if len(rows) >= 40:
             break
     if rows:
         with db:
-            db.executemany('INSERT OR REPLACE INTO extra_box VALUES(' + ','.join('?' * 24) + ')', rows)
+            db.executemany('INSERT OR REPLACE INTO extra_box VALUES(' + ','.join('?' * 28) + ')', rows)
     return pid, canon
 
 
 def analyze_extra(db, lg, name, side, line, stat, label, cut):
     """Look up cached or live NHL/MLB logs and return a standard SlipCheck leg report."""
     ensure_schema(db)
-    col = STAT_COL[stat]
+    col_expr = STAT_COL[stat]
+    nonnull_expr = f'({col_expr}) IS NOT NULL'
     norm_nm = players.norm(name)
     # Check cache first; refresh from official API if absent or stale (>1 day old)
     cached = db.execute(
-        f"SELECT pid, name, max(day) FROM extra_box WHERE lg=? AND lookup=? AND {col} IS NOT NULL GROUP BY pid",
+        f"SELECT pid, name, max(day) FROM extra_box WHERE lg=? AND lookup=? AND {nonnull_expr} GROUP BY pid",
         (lg, norm_nm),
     ).fetchone()
     pid, canon = (cached[0], cached[1]) if cached else (None, name)
@@ -173,7 +186,7 @@ def analyze_extra(db, lg, name, side, line, stat, label, cut):
         return dict(player=name, side=side, line=line, league=lg, stat=label, games=0), None
 
     rows = db.execute(
-        f"SELECT day, club, opponent, load, {col} FROM extra_box WHERE lg=? AND pid=? AND day<? AND {col} IS NOT NULL ORDER BY day DESC LIMIT 50",
+        f"SELECT day, club, opponent, load, {col_expr} FROM extra_box WHERE lg=? AND pid=? AND day<? AND {nonnull_expr} ORDER BY day DESC LIMIT 50",
         (lg, pid, str(cut)),
     ).fetchall()
     n = len(rows)

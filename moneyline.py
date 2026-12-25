@@ -1,14 +1,48 @@
-"""Team-to-win / moneyline parser and recency + net-rating + venue win-probability model."""
+"""Team-to-win / moneyline parser & win-probability model for NFL, NBA, NHL, and MLB (124 teams)."""
 import datetime as dt
 import json
 import math
 import pathlib
 import re
+import time
+import urllib.request
 
 import model
 import players
 
+UA = {'User-Agent': 'Mozilla/5.0'}
+_STAND_CACHE = {}
+
 TEAMS_DATA = json.loads((pathlib.Path(__file__).resolve().parent / 'teams.json').read_text())
+
+NHL_TEAMS = {
+    'Anaheim Ducks': 'ANA', 'Boston Bruins': 'BOS', 'Buffalo Sabres': 'BUF', 'Calgary Flames': 'CGY',
+    'Carolina Hurricanes': 'CAR', 'Chicago Blackhawks': 'CHI', 'Colorado Avalanche': 'COL',
+    'Columbus Blue Jackets': 'CBJ', 'Dallas Stars': 'DAL', 'Detroit Red Wings': 'DET',
+    'Edmonton Oilers': 'EDM', 'Florida Panthers': 'FLA', 'Los Angeles Kings': 'LAK',
+    'Minnesota Wild': 'MIN', 'Montreal Canadiens': 'MTL', 'Nashville Predators': 'NSH',
+    'New Jersey Devils': 'NJD', 'New York Islanders': 'NYI', 'New York Rangers': 'NYR',
+    'Ottawa Senators': 'OTT', 'Philadelphia Flyers': 'PHI', 'Pittsburgh Penguins': 'PIT',
+    'San Jose Sharks': 'SJS', 'Seattle Kraken': 'SEA', 'St. Louis Blues': 'STL',
+    'Tampa Bay Lightning': 'TBL', 'Toronto Maple Leafs': 'TOR', 'Utah Mammoth': 'UTA',
+    'Vancouver Canucks': 'VAN', 'Vegas Golden Knights': 'VGK', 'Washington Capitals': 'WSH',
+    'Winnipeg Jets': 'WPG',
+}
+
+MLB_TEAMS = {
+    'Arizona Diamondbacks': 'AZ', 'Atlanta Braves': 'ATL', 'Baltimore Orioles': 'BAL',
+    'Boston Red Sox': 'BOS', 'Chicago Cubs': 'CHC', 'Chicago White Sox': 'CWS',
+    'Cincinnati Reds': 'CIN', 'Cleveland Guardians': 'CLE', 'Colorado Rockies': 'COL',
+    'Detroit Tigers': 'DET', 'Houston Astros': 'HOU', 'Kansas City Royals': 'KC',
+    'Los Angeles Angels': 'LAA', 'Los Angeles Dodgers': 'LAD', 'Miami Marlins': 'MIA',
+    'Milwaukee Brewers': 'MIL', 'Minnesota Twins': 'MIN', 'New York Mets': 'NYM',
+    'New York Yankees': 'NYY', 'Athletics': 'ATH', 'Philadelphia Phillies': 'PHI',
+    'Pittsburgh Pirates': 'PIT', 'San Diego Padres': 'SD', 'San Francisco Giants': 'SF',
+    'Seattle Mariners': 'SEA', 'St. Louis Cardinals': 'STL', 'Tampa Bay Rays': 'TB',
+    'Texas Rangers': 'TEX', 'Toronto Blue Jays': 'TOR', 'Washington Nationals': 'WSH',
+}
+
+ALL_TEAMS = dict(TEAMS_DATA, NHL=NHL_TEAMS, MLB=MLB_TEAMS)
 
 # Build unambiguous alias -> (league, code, canonical_name)
 ALIASES = {}
@@ -44,19 +78,60 @@ EXTRA_NICK = {
     ('NFL', 'LAC'): ['la chargers', 'chargers'],
     ('NFL', 'LV'): ['lv raiders', 'raiders'],
     ('NFL', 'NO'): ['no saints', 'saints'],
+    # NHL nicknames & disambiguation
+    ('NHL', 'TOR'): ['maple leafs', 'leafs', 'tor maple leafs'],
+    ('NHL', 'COL'): ['avs', 'avalanche'],
+    ('NHL', 'MTL'): ['habs', 'canadiens'],
+    ('NHL', 'VGK'): ['golden knights', 'knights'],
+    ('NHL', 'TBL'): ['bolts', 'lightning', 'tb lightning'],
+    ('NHL', 'CAR'): ['canes', 'carolina hurricanes'],
+    ('NHL', 'PIT'): ['pens', 'penguins'],
+    ('NHL', 'WSH'): ['caps', 'capitals'],
+    ('NHL', 'NYI'): ['isles', 'islanders', 'ny islanders'],
+    ('NHL', 'NYR'): ['ny rangers', 'new york rangers'],
+    ('NHL', 'DET'): ['red wings', 'wings'],
+    ('NHL', 'OTT'): ['sens', 'senators'],
+    ('NHL', 'CBJ'): ['blue jackets', 'jackets'],
+    ('NHL', 'CHI'): ['blackhawks', 'hawks'],
+    ('NHL', 'NSH'): ['preds', 'predators'],
+    ('NHL', 'FLA'): ['florida panthers', 'fla panthers'],
+    ('NHL', 'LAK'): ['la kings', 'los angeles kings'],
+    ('NHL', 'WPG'): ['winnipeg jets', 'wpg jets'],
+    ('NHL', 'UTA'): ['utah hockey club', 'utah hc', 'utah mammoth'],
+    # MLB nicknames & disambiguation
+    ('MLB', 'NYY'): ['yanks', 'yankees', 'ny yankees'],
+    ('MLB', 'NYM'): ['mets', 'ny mets'],
+    ('MLB', 'LAD'): ['dodgers', 'la dodgers'],
+    ('MLB', 'LAA'): ['angels', 'la angels'],
+    ('MLB', 'HOU'): ['stros', 'astros'],
+    ('MLB', 'BOS'): ['red sox', 'bos red sox'],
+    ('MLB', 'CWS'): ['white sox', 'chi white sox'],
+    ('MLB', 'TOR'): ['blue jays', 'jays'],
+    ('MLB', 'AZ'): ['dbacks', 'd-backs', 'diamondbacks', 'ari diamondbacks'],
+    ('MLB', 'WSH'): ['nats', 'nationals'],
+    ('MLB', 'SF'): ['sf giants', 'san francisco giants'],
+    ('MLB', 'STL'): ['stl cardinals', 'st louis cardinals'],
+    ('MLB', 'TEX'): ['texas rangers', 'tex rangers'],
+    ('MLB', 'ATH'): ['oakland athletics', 'athletics', 'sacramento athletics'],
 }
 
-for _lg, _mapping in TEAMS_DATA.items():
+for _lg in ('NFL', 'NBA', 'NHL', 'MLB'):
+    _mapping = ALL_TEAMS[_lg]
     for _full, _code in _mapping.items():
         CODE_NAME[(_lg, _code)] = _full
         mascot = _full.split()[-1].lower()
         for al in {_full.lower(), mascot, f'{_code.lower()} {mascot}', _code.lower()}:
-            # Skip ambiguous bare codes/words across leagues unless unambiguous
-            if al in ('ny', 'la', 'chi', 'hou', 'phi', 'atl', 'bos', 'dal', 'den', 'det', 'ind', 'mia', 'min', 'no', 'was'):
+            if al in ('ny', 'la', 'chi', 'hou', 'phi', 'atl', 'bos', 'dal', 'den', 'det', 'ind', 'mia', 'min', 'no', 'was', 'sf', 'stl', 'tb', 'tor', 'col', 'cle', 'kc', 'sea', 'pit', 'cin', 'mil', 'bal', 'wsh', 'ari', 'car', 'tex', 'lac', 'uta', 'hawks', 'kings', 'jets', 'panthers', 'giants', 'cardinals', 'rangers'):
                 continue
             ALIASES.setdefault(al, (_lg, _code, _full))
         for al in EXTRA_NICK.get((_lg, _code), []):
             ALIASES.setdefault(al.lower(), (_lg, _code, _full))
+# Default fallbacks for ambiguous bare mascots (full/city names above always win first!)
+for _k, _v in [('hawks', ('NBA', 'ATL', 'Atlanta Hawks')), ('kings', ('NBA', 'SAC', 'Sacramento Kings')),
+               ('jets', ('NFL', 'NYJ', 'New York Jets')), ('panthers', ('NFL', 'CAR', 'Carolina Panthers')),
+               ('giants', ('NFL', 'NYG', 'New York Giants')), ('cardinals', ('NFL', 'ARI', 'Arizona Cardinals')),
+               ('rangers', ('NHL', 'NYR', 'New York Rangers'))]:
+    ALIASES.setdefault(_k, _v)
 
 # Match longer aliases first
 ALIAS_RE = re.compile(
@@ -150,9 +225,125 @@ def _team_profile(db, lg, code, cut):
     )
 
 
+def _fetch_standings(lg, year):
+    """Fetch live official NHL or MLB standings (cached 10 min in memory)."""
+    ck = (lg, year)
+    now = time.monotonic()
+    hit = _STAND_CACHE.get(ck)
+    if hit and now - hit[0] < 600:
+        return hit[1]
+    out = {}
+    try:
+        if lg == 'NHL':
+            req = urllib.request.Request('https://api-web.nhle.com/v1/standings/now', headers=UA)
+            with urllib.request.urlopen(req, timeout=10) as r:
+                data = json.loads(r.read(4_000_000))
+            for s in data.get('standings', []):
+                code = s['teamAbbrev']['default']
+                gp = max(1, int(s.get('gamesPlayed') or (s['wins'] + s['losses'] + s.get('otLosses', 0))))
+                l10_gp = max(1, s.get('l10Wins', 0) + s.get('l10Losses', 0) + s.get('l10OtLosses', 0))
+                hw, hl = int(s.get('homeWins', 0)), int(s.get('homeLosses', 0)) + int(s.get('homeOtLosses', 0))
+                rw, rl = int(s.get('roadWins', 0)), int(s.get('roadLosses', 0)) + int(s.get('roadOtLosses', 0))
+                out[code] = dict(
+                    games=gp, hits=int(s['wins']),
+                    raw_wr=s['wins'] / gp,
+                    l10_wr=s.get('l10Wins', 0) / l10_gp,
+                    w_margin=float(s.get('goalDifferential', 0)) / gp,
+                    home_wr=hw / max(1, hw + hl),
+                    away_wr=rw / max(1, rw + rl),
+                    record=f"{s['wins']}-{s['losses']}-{s.get('otLosses',0)}",
+                )
+        elif lg == 'MLB':
+            url = f'https://statsapi.mlb.com/api/v1/standings?leagueId=103,104&season={year}&hydrate=team'
+            req = urllib.request.Request(url, headers=UA)
+            with urllib.request.urlopen(req, timeout=10) as r:
+                data = json.loads(r.read(4_000_000))
+            for div in data.get('records', []):
+                for tr in div.get('teamRecords', []):
+                    code = tr['team'].get('abbreviation') or ''
+                    if code == 'ARI': code = 'AZ'
+                    w, l = int(tr.get('wins', 0)), int(tr.get('losses', 0))
+                    gp = max(1, w + l)
+                    rd = float(tr.get('runDifferential', 0)) / gp
+                    l10_wr = w / gp
+                    home_wr = away_wr = w / gp
+                    for sp in (tr.get('records') or {}).get('splitRecords', []):
+                        st, sw, sl = sp.get('type'), int(sp.get('wins', 0)), int(sp.get('losses', 0))
+                        if sw + sl <= 0: continue
+                        if st == 'lastTen': l10_wr = sw / (sw + sl)
+                        elif st == 'home': home_wr = sw / (sw + sl)
+                        elif st == 'away': away_wr = sw / (sw + sl)
+                    out[code] = dict(
+                        games=gp, hits=w, raw_wr=w / gp, l10_wr=l10_wr,
+                        w_margin=rd, home_wr=home_wr, away_wr=away_wr,
+                        record=f'{w}-{l}',
+                    )
+    except Exception:
+        pass
+    _STAND_CACHE[ck] = (now, out)
+    return out
+
+
+def _analyze_live_ml(info, cut, mkt_p=None):
+    lg, team, full, opp, side = info['league'], info['team'], info['name'], info['opponent'], info['side']
+    year = int(str(cut)[:4])
+    stand = _fetch_standings(lg, year)
+    tp = stand.get(team)
+    if not tp and lg == 'MLB':
+        tp = _fetch_standings(lg, year - 1).get(team)
+    if not tp:
+        return dict(player=f'{full} to win', side='win' if side == 'over' else 'no',
+                    line=0.5, league=lg, stat='moneyline', games=0), None
+    op = stand.get(opp) if opp else None
+    k_margin = 0.62 if lg == 'NHL' else 0.45
+    logit = 0.0
+    factors = [f'Season record: {tp["record"]}']
+    if op:
+        mg = tp['w_margin'] - op['w_margin']
+        wr_g = (0.6 * tp['raw_wr'] + 0.4 * tp['l10_wr']) - (0.6 * op['raw_wr'] + 0.4 * op['l10_wr'])
+        logit = k_margin * mg + 1.5 * wr_g
+        factors.append(f'{"Goal" if lg=="NHL" else "Run"} diff {tp["w_margin"]:+.2f} vs {op["w_margin"]:+.2f}/g')
+    else:
+        p0 = max(0.08, min(0.92, 0.65 * tp['raw_wr'] + 0.35 * tp['l10_wr']))
+        logit = math.log(p0 / (1.0 - p0))
+    p_win = 1.0 / (1.0 + math.exp(-max(-3.0, min(3.0, logit))))
+    prob = p_win if side == 'over' else (1.0 - p_win)
+    ci95 = model.wilson_ci(tp['hits'], tp['games'])
+    label = f'{full} to win' + (f' vs {opp}' if opp else '')
+    if side == 'under':
+        label = f'{full} NOT to win' + (f' vs {opp}' if opp else '')
+    md = dict(
+        prob=round(prob, 4), base_prob=round(prob, 4), hidden_delta=0.0,
+        ci95=ci95, factors=factors[:4],
+        last10_rate=round(tp['l10_wr'] if side == 'over' else 1.0 - tp['l10_wr'], 4),
+        club_rate=round(tp['home_wr'], 4), club_n=tp['games'], club=team, opp=opp, opp_mult=1.0,
+        w_mean=round(tp['w_margin'], 2), confidence='high' if tp['games'] >= 20 else 'medium',
+    )
+    if mkt_p is not None:
+        md['edge'] = round(prob - mkt_p, 4)
+        md['verdict'] = 'value' if md['edge'] >= 0.03 else ('fade' if md['edge'] <= -0.03 else 'fair')
+    report = dict(
+        player=label, side='win' if side == 'over' else 'no', line=0.5,
+        league=lg, stat='moneyline', games=tp['games'], hits=tp['hits'],
+        historical_rate=round(tp['raw_wr'] if side == 'over' else 1.0 - tp['raw_wr'], 4),
+        wilson95=ci95, mean_value=round(tp['w_margin'], 2), model=md,
+    )
+    if mkt_p is not None:
+        report['market_prob'] = mkt_p
+    spec = dict(
+        label=label, lg=lg, pid=f'TEAM_{team}', stat='ml',
+        side='over' if side == 'over' else 'under', threshold=0.5,
+        cut=str(cut), club=team, game='|'.join(sorted([team, opp])) if opp else '',
+        pos='TEAM', model_prob=round(prob, 4), market_prob=mkt_p, rows=[],
+    )
+    return report, spec
+
+
 def analyze_moneyline(db, info, cut, mkt_p=None):
-    """Estimate win probability for a team-to-win leg using net rating, venue, rest & H2H."""
+    """Estimate win probability for NFL, NBA, NHL, or MLB team-to-win legs."""
     lg, team, full, opp = info['league'], info['team'], info['name'], info['opponent']
+    if lg in ('NHL', 'MLB'):
+        return _analyze_live_ml(info, cut, mkt_p=mkt_p)
     side = info['side']
     # Lookup upcoming game in schedule if opponent unknown or to get exact home/away
     is_home = 0.5
