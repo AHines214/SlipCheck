@@ -305,8 +305,32 @@ function renderCombo(combo){
       }))
     }
     if(sim.top_pairs?.length){
-      el(cbox,'h3','How these picks move together');
-      el(cbox,'p','+ means both tend to hit in the same game (boosts parlay odds). − means they tend to trade off (one hitting makes the other less likely).','quiet');
+      const ph=el(cbox,'div','','corr-head');
+      el(ph,'h3','How these picks move together');
+      const key=el(ph,'div','','corr-key');
+      el(key,'span','+ Hit together','c-good');
+      el(key,'span','·','quiet');
+      el(key,'span','− Trade off','c-mid');
+      // Build real model-based description from the actual correlated pairs
+      const pos=sim.top_pairs.filter(x=>x.corr>0).sort((a,b)=>b.corr-a.corr);
+      const neg=sim.top_pairs.filter(x=>x.corr<0).sort((a,b)=>a.corr-b.corr);
+      const fmtP=x=>`${x.pair.split(' ↔ ').map(capLegLabel).join(' ↔ ')} (${x.corr>=0?'+':''}${x.corr.toFixed(2)})`;
+      const desc=[];
+      if(pos.length){
+        const p0=pos[0], mag=Math.abs(p0.corr);
+        const word=mag>=0.40?'strong':(mag>=0.25?'moderate':'mild');
+        const basis=p0.source.includes('data')?`backed by ${p0.source.replace('data (','').replace('g) + prior',' shared games')} + sport trends`:'based on sport trends';
+        desc.push(`Strongest link: ${fmtP(p0)} — a ${word} positive tie (${basis}) that helps both legs cash together.`);
+      }
+      if(neg.length){
+        const n0=neg[0], mag=Math.abs(n0.corr);
+        const word=mag>=0.40?'strong':(mag>=0.25?'moderate':'mild');
+        desc.push(`Biggest clash: ${fmtP(n0)} — a ${word} trade-off where one hitting makes the other harder.`);
+      }
+      if(pos.length&&!neg.length)desc.push(`Overall correlation is healthy (${pos.length} pair${pos.length===1?'':'s'} moving together, no clashes).`);
+      else if(neg.length&&!pos.length)desc.push(`Overall correlation works against this slip (${neg.length} opposing pair${neg.length===1?'':'s'}).`);
+      else if(pos.length&&neg.length)desc.push(`Mixed correlation: ${pos.length} pair${pos.length===1?'':'s'} boost odds while ${neg.length} pull against each other.`);
+      el(cbox,'p',desc.join(' '),'snap-summary');
       table(cbox,['Picks','Trend','Based on'],sim.top_pairs.map(x=>[
         x.pair.split(' ↔ ').map(capLegLabel).join(' ↔ '),
         td=>{el(td,'span',corrLabel(x.corr),x.corr>=0?'c-good':'c-mid')},
