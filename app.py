@@ -107,19 +107,46 @@ MATCHUP_RE=re.compile(r'^[A-Za-z0-9.\s]+?\s+(?:vs\.?|@|at)\s+[A-Za-z0-9.\s]+$',r
 NOISE_RE=re.compile(r'^(?:\d+(?:\.\d+)?%|[+-]\d{3,4}|\$\d+(?:\.\d+)?|[\W_]+|\d{1,2}:\d{2}(?:\s*[ap]m)?|\d+\s+picks?|\d+\s+more\b.*|x\s*combo|combo|sgp|same\s+game|safari|chrome|lte|5g|wifi|done|share|edit|copy|cancel|search|return|filter|more|open|settled|cash\s*out|slip|bet\s*slip|power\s+play|flex\s+play|payout.*|to\s+win\s+\$?[\d.,]+|entry.*|[a-zA-Z]{1,3})$',re.I)
 LOOKS_LIKE_LEG=re.compile(r'(?:\d+\.5|\d+\+|\b(?:over|under|higher|lower)\b|\bmore\b(?!\s+[a-z]?$))',re.I)
 
+def _matchup_pair(s):
+    """Extract (lg, code1, code2, name1, name2) from a bare matchup header like 'Bears vs Packers'."""
+    if not MATCHUP_RE.fullmatch(s) or re.search(r'\d',s): return None
+    hits=moneyline._match_teams(s)
+    if len(hits)<2: return None
+    t1=hits[0][2]
+    t2=next((h[2] for h in hits[1:] if h[2][0]==t1[0] and h[2][1]!=t1[1]),None)
+    if not t2: return None
+    return (t1[0],t1[1],t2[1],t1[2],t2[2])
+
+def _attach_matchup(s,ctx):
+    """If s is a single-team ML/spread pick without an opponent and matches the last matchup header, attach the opponent."""
+    if not ctx: return s
+    lg_c,c1,c2,n1,n2=ctx
+    p=moneyline.parse_team_leg(s) or moneyline.parse_spread_leg(s)
+    if not p or p.get('opponent') or p.get('league')!=lg_c: return s
+    if p['team']==c1: other=n2
+    elif p['team']==c2: other=n1
+    else: return s
+    m_pre=re.match(r'^((?:yes|no)\s*[·•:\-]\s*)(.*)$',s,re.I)
+    if m_pre:
+        return f"{m_pre.group(1)}{other} vs {m_pre.group(2)}"
+    return f"{other} vs {s}"
+
 def normalize_lines(raw):
-    """Pair multi-line sportsbook pastes and strip bullets/odds noise while preserving unknown lines."""
-    pre=[]
+    """Pair multi-line sportsbook pastes, preserve matchup context, and keep unknown lines."""
+    pre=[]; ctx=None
     for s in raw.splitlines():
         s=re.sub(r'^(?:[\u2022•\-\*]+\s*|\d+[.)]\s+|pick:\s*)','',s.strip(),flags=re.I)
         if not s: continue
         if re.search(r'\b(?:to\s+win|moneyline|money\s+line|ml)\b',s,re.I) and moneyline.parse_team_leg(s):
-            pre.append(s)
+            pre.append(_attach_matchup(s,ctx))
             continue
         if moneyline.parse_spread_leg(s) or moneyline.parse_total_leg(s):
-            pre.append(s)
+            pre.append(_attach_matchup(s,ctx))
             continue
-        if MATCHUP_RE.fullmatch(s) and not re.search(r'\d',s): continue
+        if MATCHUP_RE.fullmatch(s) and not re.search(r'\d',s):
+            mp=_matchup_pair(s)
+            if mp: ctx=mp
+            continue
         if NOISE_RE.fullmatch(s): continue
         pre.append(s)
     prop_start=re.compile(r'^(?:(?:over|under|higher|lower|more|less|o|u)\s+\d{1,3}(?:\.\d+)?|\d{1,3}\+)\s+[a-z]',re.I)
@@ -196,41 +223,51 @@ def analyze(db,q):
         raw=q['text'].strip()
         if urlparse(raw).scheme: raise ValueError('Link alone unverified. Import a screenshot or enter all legs.')
         raw_day=q.get('day')
-        cut=date(str(raw_day)).isoformat() if raw_day else dt.datetime.now(dt.timezone.utc).date().isoformat()
+        cut=date(str(raw_day)).isoformat() if raw_day else (dt.datetime.now(dt.timezone.utc)-dt.timedelta(hours=6)).date().isoformat()
         lines=normalize_lines(raw)
         if not 1<=len(lines)<=30: raise ValueError('Enter 1 to 30 selections.')
         if q.get('confirmed') is not True: raise ValueError('Confirm all selections, game date and rules first.')
-        legs=[]; ml_legs=[]; sp_legs=[]; tot_legs=[]; skipped=[]
+        items=[]; legs=[]; skipped=[]
         for s in lines:
-            try: legs.append((*parse(s),parse_market_prob(s)))
+            try:
+                p=(*parse(s),parse_market_prob(s))
+                legs.append(p)
+                items.append(('prop',p))
             except ValueError:
                 ml=moneyline.parse_team_leg(s)
-                if ml: ml_legs.append((ml,parse_market_prob(s))); continue
+                if ml: items.append(('ml',(ml,parse_market_prob(s)))); continue
                 sp=moneyline.parse_spread_leg(s)
-                if sp: sp_legs.append((sp,parse_market_prob(s))); continue
+                if sp: items.append(('sp',(sp,parse_market_prob(s)))); continue
                 tot=moneyline.parse_total_leg(s)
-                if tot: tot_legs.append((tot,parse_market_prob(s))); continue
+                if tot: items.append(('tot',(tot,parse_market_prob(s)))); continue
                 st=s.strip()
                 if LOOKS_LIKE_LEG.search(st): skipped.append(st)
-        if not legs and not ml_legs and not sp_legs and not tot_legs:
+        if not items:
             detail=(': '+', '.join(skipped)) if skipped else ''
             raise ValueError('No supported legs found'+detail+'.')
     except ValueError as e: return dict(status='needs_details',summary=str(e))
     reports=[]; joint=None; specs=[]
     active_db=players.active(db)
-    for ml,mkt_p in ml_legs:
-        report,spec=moneyline.analyze_moneyline(db,ml,cut,mkt_p=mkt_p)
-        reports.append(report)
-        if spec: specs.append(spec)
-    for sp,mkt_p in sp_legs:
-        report,spec=moneyline.analyze_spread(db,sp,cut,mkt_p=mkt_p)
-        reports.append(report)
-        if spec: specs.append(spec)
-    for tot,mkt_p in tot_legs:
-        report,spec=moneyline.analyze_total(db,tot,cut,mkt_p=mkt_p)
-        reports.append(report)
-        if spec: specs.append(spec)
-    for name,side,line,lg,col,label,mkt_p in legs:
+    for kind,payload in items:
+        if kind=='ml':
+            ml,mkt_p=payload
+            report,spec=moneyline.analyze_moneyline(db,ml,cut,mkt_p=mkt_p)
+            reports.append(report)
+            if spec: specs.append(spec)
+            continue
+        if kind=='sp':
+            sp,mkt_p=payload
+            report,spec=moneyline.analyze_spread(db,sp,cut,mkt_p=mkt_p)
+            reports.append(report)
+            if spec: specs.append(spec)
+            continue
+        if kind=='tot':
+            tot,mkt_p=payload
+            report,spec=moneyline.analyze_total(db,tot,cut,mkt_p=mkt_p)
+            reports.append(report)
+            if spec: specs.append(spec)
+            continue
+        name,side,line,lg,col,label,mkt_p=payload
         # Handle NHL/MLB live API stats directly (and fallback NBA 'points'/'assists' to NHL if player not in NBA!)
         if lg in ('NHL','MLB'):
             report,spec=extrasports.analyze_extra(db,lg,name,side,line,col,label,cut)
@@ -362,18 +399,21 @@ def clean_ocr(text):
     name_re=re.compile(r"^(?:(?:yes|no)\s*[·•:\-]\s*)?(?:[A-Z][\w.’'\-]*(?:\s+[A-Z][\w.’'\-]*){1,3}|[A-Z]{2,}[a-z][\w.’'\-]*):?$",re.I)
     single_leg_re=re.compile(r'^(?:(?:yes|no)\s*[·•:\-]\s*)?[\w .’\'\-]+:?\s+(?:(?:over|under|higher|lower|more|less|o|u)\s+\d{1,3}(?:\.\d+)?|\d{1,3}\+)\s+[a-z]',re.I)
     wrap_end=re.compile(r'(?:\d+\+|\d+\.5|\b(?:over|under|higher|lower|more|less|passing|rushing|receiving|pass|rush|rec|anytime|made))$',re.I)
-    lines=[]
+    lines=[]; ctx=None
     for raw in text.splitlines():
         s=raw.strip().strip('.,;:')
         if not s: continue
         if NOISE_RE.fullmatch(s): continue
         if re.search(r'\b(?:to\s+win|moneyline|money\s+line|ml)\b',s,re.I) and moneyline.parse_team_leg(s):
-            lines.append(s)
+            lines.append(_attach_matchup(s,ctx))
             continue
         if moneyline.parse_spread_leg(s) or moneyline.parse_total_leg(s):
-            lines.append(s)
+            lines.append(_attach_matchup(s,ctx))
             continue
-        if MATCHUP_RE.fullmatch(s) and not re.search(r'\d',s): continue
+        if MATCHUP_RE.fullmatch(s) and not re.search(r'\d',s):
+            mp=_matchup_pair(s)
+            if mp: ctx=mp
+            continue
         if re.search(r'\b(picks?|power play|flex play|entry|to win\s+\$?[\d.,]+|payout)\b',s,re.I): continue
         s_clean=re.sub(r'^[^\w]+|(?:^[a-z]{1,2}\s+(?=(?:over|under|higher|lower|more|less|yes|no)\b))','',s,flags=re.I).strip()
         if s_clean: lines.append(s_clean)

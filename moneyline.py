@@ -341,24 +341,38 @@ def _analyze_live_ml(info, cut, mkt_p=None):
     return report, spec
 
 
+def _lookup_matchup(db, lg, team, opp, cut):
+    """Return (opp, is_home) without EVER overriding an explicit opponent or fabricating a distant future game."""
+    if opp:
+        row = db.execute(
+            "SELECT away, home FROM schedule WHERE lg=? AND day>=? AND ((away=? AND home=?) OR (away=? AND home=?)) ORDER BY day LIMIT 1",
+            (lg, str(cut), team, opp, opp, team),
+        ).fetchone()
+        if not row:
+            return opp, 0.5
+        return opp, (1.0 if row[1] == team else 0.0)
+    # No opponent specified on the slip: only auto-match a game within the current slate (<= 3 days ahead)
+    try:
+        hi = (dt.date.fromisoformat(str(cut)) + dt.timedelta(days=3)).isoformat()
+    except ValueError:
+        hi = str(cut)
+    row = db.execute(
+        "SELECT away, home FROM schedule WHERE lg=? AND day>=? AND day<=? AND (away=? OR home=?) ORDER BY day LIMIT 1",
+        (lg, str(cut), hi, team, team),
+    ).fetchone()
+    if not row:
+        return None, 0.5
+    a, h = row
+    return (h if a == team else a), (1.0 if h == team else 0.0)
+
+
 def analyze_moneyline(db, info, cut, mkt_p=None):
     """Estimate win probability for NFL, NBA, NHL, or MLB team-to-win legs."""
     lg, team, full, opp = info['league'], info['team'], info['name'], info['opponent']
     if lg in ('NHL', 'MLB'):
         return _analyze_live_ml(info, cut, mkt_p=mkt_p)
     side = info['side']
-    # Lookup upcoming game in schedule if opponent unknown or to get exact home/away
-    is_home = 0.5
-    sched = db.execute(
-        "SELECT day, away, home FROM schedule WHERE lg=? AND day>=? AND (away=? OR home=?) ORDER BY day LIMIT 1",
-        (lg, str(cut), team, team),
-    ).fetchone()
-    if sched:
-        _, a, h = sched
-        if not opp:
-            opp = h if a == team else a
-        if opp in (a, h):
-            is_home = 1.0 if h == team else 0.0
+    opp, is_home = _lookup_matchup(db, lg, team, opp, cut)
 
     tp = _team_profile(db, lg, team, cut)
     if not tp:
@@ -372,11 +386,14 @@ def analyze_moneyline(db, info, cut, mkt_p=None):
     hfa = 0.22 if lg == 'NFL' else 0.24  # home-field/court logit advantage
     logit = 0.0
     if op:
-        margin_gap = tp['w_margin'] - op['w_margin']
+        srs = _team_srs(db, lg, cut)
+        raw_mg = tp['w_margin'] - op['w_margin']
+        srs_mg = srs.get(team, 0.0) - srs.get(opp, 0.0)
+        margin_gap = 0.35 * raw_mg + 0.65 * srs_mg
         wr_gap = tp['w_wr'] - op['w_wr']
-        logit += k_margin * margin_gap + 1.4 * wr_gap
+        logit += k_margin * margin_gap + 1.1 * wr_gap
         if abs(margin_gap) >= 1.5:
-            factors.append(f'Net margin {tp["w_margin"]:+.1f} vs {op["w_margin"]:+.1f}')
+            factors.append(f'SOS-adj rating {srs.get(team,0.0):+.1f} vs {srs.get(opp,0.0):+.1f}')
         # Home/away adjustment
         if is_home == 1.0:
             logit += hfa; factors.append('Home field/court')
@@ -495,6 +512,56 @@ def parse_total_leg(line):
     return dict(kind='total', league=lg, team=t1[1], name=t1[2], opp=t2[1], opp_name=t2[2], side=side, total=total)
 
 
+_SRS_CACHE = {}
+
+
+def _team_srs(db, lg, cut):
+    """Recency-weighted Simple Rating System (opponent-adjusted margin) strictly prior to cut."""
+    ck = (lg, str(cut))
+    if ck in _SRS_CACHE:
+        return _SRS_CACHE[ck]
+    rows = db.execute(
+        """SELECT day, away, home, away_pts, home_pts FROM results
+           WHERE league=? AND day<? AND away_pts IS NOT NULL AND home_pts IS NOT NULL
+           ORDER BY day DESC LIMIT ?""",
+        (lg, str(cut), 550 if lg == 'NFL' else 1800),
+    ).fetchall()
+    if not rows:
+        return {}
+    hl_days = 120.0 if lg == 'NFL' else 60.0
+    try:
+        cd = dt.date.fromisoformat(str(cut))
+    except ValueError:
+        cd = None
+    hfa = 2.0 if lg == 'NFL' else 2.6
+    # Build weighted margin & opponent lists per team
+    teams = {}
+    for day, a, h, ap, hp in rows:
+        try:
+            age = max(0.0, (cd - dt.date.fromisoformat(day)).days) if cd else 0.0
+        except ValueError:
+            age = 0.0
+        w = 0.5 ** (age / hl_days)
+        mg_h = (hp - ap) - hfa  # neutral-field home margin
+        teams.setdefault(h, []).append((a, mg_h, w))
+        teams.setdefault(a, []).append((h, -mg_h, w))
+    # Weighted raw margin & 12 iterations of damped opponent adjustment
+    mov = {t: sum(m * w for _, m, w in gs) / max(1e-6, sum(w for _, _, w in gs)) for t, gs in teams.items()}
+    srs = dict(mov)
+    for _ in range(12):
+        nxt = {}
+        for t, gs in teams.items():
+            wsum = sum(w for _, _, w in gs)
+            sos = sum(srs.get(o, 0.0) * w for o, _, w in gs) / max(1e-6, wsum)
+            # Shrink weakly-sampled teams toward 0
+            nxt[t] = (wsum / (wsum + 4.0)) * (mov[t] + sos)
+        srs = nxt
+    if len(_SRS_CACHE) > 16:
+        _SRS_CACHE.clear()
+    _SRS_CACHE[ck] = srs
+    return srs
+
+
 def analyze_spread(db, info, cut, mkt_p=None):
     lg, team, full, opp, spread = info['league'], info['team'], info['name'], info['opponent'], info['spread']
     sigma = {'NFL': 13.5, 'NBA': 12.0, 'NHL': 2.4, 'MLB': 4.1}[lg]
@@ -513,20 +580,26 @@ def analyze_spread(db, info, cut, mkt_p=None):
         factors.append(f'Season record: {tp["record"]}')
         club_wr = tp['home_wr']
     else:
-        is_home = 0.5
-        sched = db.execute("SELECT away, home FROM schedule WHERE lg=? AND day>=? AND (away=? OR home=?) ORDER BY day LIMIT 1",
-                           (lg, str(cut), team, team)).fetchone()
-        if sched:
-            a, h = sched
-            if not opp: opp = h if a == team else a
-            if opp in (a, h): is_home = 1.0 if h == team else 0.0
+        opp, is_home = _lookup_matchup(db, lg, team, opp, cut)
         tp = _team_profile(db, lg, team, cut)
         if not tp:
             return dict(player=f'{full} {spread:+.1f}', side='spread', line=spread, league=lg, stat='spread', games=0), None
         op = _team_profile(db, lg, opp, cut) if opp else None
-        exp_m = (tp['w_margin'] - op['w_margin']) if op else tp['w_margin']
+        srs = _team_srs(db, lg, cut)
+        raw_m = (tp['w_margin'] - op['w_margin']) if op else tp['w_margin']
+        srs_m = (srs.get(team, 0.0) - srs.get(opp, 0.0)) if op else srs.get(team, 0.0)
+        # Blend recency margin (35%) with opponent-adjusted SRS power rating (65%)
+        exp_m = 0.35 * raw_m + 0.65 * srs_m
+        if abs(srs_m - raw_m) >= 1.0:
+            factors.append(f'SOS-adj rating: {srs.get(team,0.0):+.1f} vs {srs.get(opp,0.0):+.1f}' if op else f'SOS-adj rating: {srs.get(team,0.0):+.1f}')
         if is_home == 1.0: exp_m += hfa_m; factors.append('Home field/court')
         elif is_home == 0.0: exp_m -= hfa_m; factors.append(f'Road at {opp}')
+        if tp['rest'] is not None and op and op['rest'] is not None:
+            rd = tp['rest'] - op['rest']
+            if abs(rd) >= 2:
+                r_pts = max(-2.5, min(2.5, (0.4 if lg == 'NFL' else 0.7) * rd))
+                exp_m += r_pts
+                factors.append(f'Rest edge: {rd:+d}d ({r_pts:+.1f} {unit})')
         factors.append(f'Projected margin {exp_m:+.1f} {unit}')
         games, hits, raw_wr, l10_wr = tp['games'], tp['hits'], tp['raw_wr'], tp['l10_wr']
         club_wr = tp['home_wr'] if is_home == 1.0 else tp['away_wr']

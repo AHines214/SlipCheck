@@ -301,7 +301,7 @@ function render(r){
   }
 }
 const picEl=$('#pic'), drop=$('#dropzone'), loadingEl=$('#loading'), loadTitle=$('#loadtitle'), loadSub=$('#loadsub');
-function todayIso(){return new Date().toISOString().slice(0,10)}
+function todayIso(){const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
 function isSingleUrl(text){return /^https:\/\/\S+$/.test(text.trim())}
 function setBusy(on,title='Checking Slip',sub=''){
   if(drop)drop.hidden=on;

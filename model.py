@@ -248,8 +248,8 @@ def wilson_ci(hits, n, z=1.96):
     return [round(max(0.0, center - radius), 4), round(min(1.0, center + radius), 4)]
 
 
-def pool_isotonic(points):
-    """Pool Adjacent Violators isotonic calibrator (from AI-Research-Platform experience.py)."""
+def pool_isotonic(points, min_n=1):
+    """Pool Adjacent Violators isotonic calibrator with optional min bucket size."""
     by_score = defaultdict(lambda: [0, 0])
     for score, right in points:
         key = round(float(score), 4)
@@ -263,7 +263,70 @@ def pool_isotonic(points):
             if a[2] * b[3] <= b[2] * a[3]:
                 break
             blocks[-2:] = [[a[0], b[1], a[2] + b[2], a[3] + b[3]]]
+    # Merge undersized blocks into neighbors to avoid 1-game tail spikes
+    if min_n > 1:
+        merged = []
+        for blk in blocks:
+            if merged and merged[-1][3] < min_n:
+                merged[-1] = [merged[-1][0], blk[1], merged[-1][2] + blk[2], merged[-1][3] + blk[3]]
+            else:
+                merged.append(blk)
+        while len(merged) > 1 and merged[-1][3] < min_n:
+            b = merged.pop()
+            merged[-1] = [merged[-1][0], b[1], merged[-1][2] + b[2], merged[-1][3] + b[3]]
+        blocks = merged
     return blocks
+
+
+def _logit(p):
+    p = max(0.01, min(0.99, float(p)))
+    return math.log(p / (1.0 - p))
+
+
+def fit_platt(points, l2=0.5):
+    """Regularized 2-parameter logistic (Platt) recalibration via Newton-Raphson (pure stdlib)."""
+    if len(points) < 30:
+        return None
+    xs = [_logit(p) for p, _ in points]
+    ys = [float(y) for _, y in points]
+    a, b = 1.0, 0.0
+    for _ in range(18):
+        ga = l2 * (a - 1.0)
+        gb = l2 * b
+        haa = l2
+        hbb = l2
+        hab = 0.0
+        for x, y in zip(xs, ys):
+            z = max(-12.0, min(12.0, a * x + b))
+            q = 1.0 / (1.0 + math.exp(-z))
+            w = max(1e-6, q * (1.0 - q))
+            d = q - y
+            ga += d * x
+            gb += d
+            haa += w * x * x
+            hbb += w
+            hab += w * x
+        det = haa * hbb - hab * hab
+        if abs(det) < 1e-12:
+            break
+        da = (hbb * ga - hab * gb) / det
+        db = (haa * gb - hab * ga) / det
+        a -= da
+        b -= db
+        if abs(da) + abs(db) < 1e-6:
+            break
+    # Keep slope positive and reasonable so calibration never inverts or explodes
+    a = max(0.25, min(2.0, a))
+    b = max(-1.5, min(1.5, b))
+    return dict(a=round(a, 5), b=round(b, 5))
+
+
+def apply_platt(prob, platt, blend=0.80):
+    if not platt:
+        return prob
+    z = max(-12.0, min(12.0, platt['a'] * _logit(prob) + platt['b']))
+    cal = 1.0 / (1.0 + math.exp(-z))
+    return max(0.01, min(0.99, (1.0 - blend) * prob + blend * cal))
 
 
 def apply_isotonic(prob, blocks, blend=0.40):
@@ -333,15 +396,25 @@ def predict_ridge(model_dict, x):
     if not model_dict or not model_dict.get('coef'):
         return 0.0
     c, s, b = model_dict['center'], model_dict['scale'], model_dict['coef']
+    if len(b) != len(x):
+        return 0.0
     delta = model_dict['offset'] + sum(((x[j] - c[j]) / s[j]) * b[j] for j in range(len(b)))
     return max(-0.18, min(0.18, delta))
 
 
+NFL_DOME_TEAMS = {'ATL', 'DAL', 'DET', 'HOU', 'IND', 'LAC', 'LAR', 'LV', 'MIN', 'NO', 'ARI'}
+NFL_TURF_TEAMS = {
+    'ATL', 'BUF', 'CAR', 'CIN', 'DAL', 'DET', 'HOU', 'IND', 'LAC', 'LAR',
+    'MIN', 'NE', 'NO', 'NYG', 'NYJ', 'SEA', 'TEN',
+}
+
 HIDDEN_NAMES = [
     'is_home', 'rest_days', 'rest_advantage', 'games_last_7d', 'games_last_14d',
     'away_streak', 'travel_k', 'tz_shift', 'travel_fatigue_ix', 'surface_turf',
-    'weather_drag', 'workload_trend', 'efficiency_trend', 'stat_volatility',
-    'opp_def_delta', 'scoring_env', 'blowout_risk', 'injury_count',
+    'weather_drag', 'is_dome', 'workload_trend', 'efficiency_trend', 'stat_volatility',
+    'opp_def_delta', 'scoring_env', 'blowout_risk', 'injury_count', 'form_slope',
+    'consistency_floor', 'home_away_split', 'is_b2b', 'starter_trend', 'opp_pace_proxy',
+    'team_win_momentum', 'h2h_player_delta', 'margin_trend',
 ]
 
 
@@ -354,8 +427,8 @@ def _team_recent(db, lg, team, cut):
     ).fetchall()
 
 
-def hidden_context(db, lg, club, opponent, cut, stat, side, rows, opp_mult=1.0):
-    """Extract 18 leak-free hidden game/fatigue/travel/role/efficiency/weather/injury features + drivers."""
+def hidden_context(db, lg, club, opponent, cut, stat, side, rows, opp_mult=1.0, pid=None):
+    """Extract 28 leak-free hidden game/fatigue/travel/weather/role/momentum/split features + drivers."""
     is_home = 0.5
     rest_days = 7.0 if lg == 'NFL' else 2.0
     rest_adv = 0.0
@@ -366,9 +439,15 @@ def hidden_context(db, lg, club, opponent, cut, stat, side, rows, opp_mult=1.0):
     tz_shift = 0.0
     surface_turf = 0.0
     weather_drag = 0.0
+    is_dome = 1.0 if lg == 'NBA' else 0.0
     inj_count = 0.0
     scoring_env = 0.0
     blowout_risk = 0.0
+    is_b2b = 0.0
+    opp_pace_proxy = 0.0
+    team_win_momentum = 0.0
+    margin_trend = 0.0
+    tm_home_map = {}
     factors = []
     cut_d = None
     try:
@@ -389,10 +468,19 @@ def hidden_context(db, lg, club, opponent, cut, stat, side, rows, opp_mult=1.0):
             game_city = home
             if opponent is None:
                 opponent = home if away == club else away
-            if surface and any(k in str(surface).lower() for k in ('turf', 'fieldturf', 'matrix', 'astro')):
-                surface_turf = 1.0
+            if lg == 'NFL':
+                if surface:
+                    if any(k in str(surface).lower() for k in ('turf', 'fieldturf', 'matrix', 'astro')):
+                        surface_turf = 1.0
+                elif home in NFL_TURF_TEAMS:
+                    surface_turf = 1.0
+                if roof:
+                    if any(k in str(roof).lower() for k in ('dome', 'closed')):
+                        is_dome = 1.0
+                elif home in NFL_DOME_TEAMS:
+                    is_dome = 1.0
             factors.append('Home game' if is_home == 1.0 else f'Road game at {home}')
-            if lg == 'NFL' and roof and 'dome' not in str(roof).lower() and 'closed' not in str(roof).lower():
+            if lg == 'NFL' and is_dome < 0.5:
                 try:
                     w = float(wind) if wind not in ('', None) else 0.0
                     t = float(temp) if temp not in ('', None) else 60.0
@@ -407,8 +495,10 @@ def hidden_context(db, lg, club, opponent, cut, stat, side, rows, opp_mult=1.0):
                 except (TypeError, ValueError):
                     pass
 
-        # Team schedule congestion, away streak, scoring env & blowout risk
+        # Team schedule congestion, away streak, scoring env, blowout risk, momentum & margin trend
         tm_games = _team_recent(db, lg, club, cut)
+        for gday, ga, gh, _, _ in tm_games:
+            tm_home_map[gday] = (gh == club)
         if tm_games and cut_d:
             try:
                 gaps = [(cut_d - dt.date.fromisoformat(g[0])).days for g in tm_games]
@@ -416,8 +506,10 @@ def hidden_context(db, lg, club, opponent, cut, stat, side, rows, opp_mult=1.0):
                 g7 = float(sum(1 for d in gaps if d <= 7))
                 g14 = float(sum(1 for d in gaps if d <= 14))
                 if lg == 'NBA' and rest_days <= 1:
+                    is_b2b = 1.0
                     factors.append('Back-to-back (0–1d rest)')
                 elif lg == 'NFL' and rest_days <= 5:
+                    is_b2b = 1.0
                     factors.append(f'Short week ({int(rest_days)}d rest)')
                 for _, a, h, _, _ in tm_games:
                     if h == club:
@@ -428,8 +520,18 @@ def hidden_context(db, lg, club, opponent, cut, stat, side, rows, opp_mult=1.0):
             except (TypeError, ValueError):
                 pass
             tm_totals = [ap + hp for _, _, _, ap, hp in tm_games[:6] if ap is not None and hp is not None]
-            tm_wins = sum(1 for _, a, h, ap, hp in tm_games if ap is not None and hp is not None and ((a == club and ap > hp) or (h == club and hp > ap)))
-            tm_wr = tm_wins / len(tm_games)
+            tm_res = [
+                (1.0 if ((a == club and ap > hp) or (h == club and hp > ap)) else 0.0, (hp - ap) if h == club else (ap - hp))
+                for _, a, h, ap, hp in tm_games if ap is not None and hp is not None
+            ]
+            tm_wr = sum(x[0] for x in tm_res) / len(tm_res) if tm_res else 0.5
+            if len(tm_res) >= 8:
+                l5_wr = sum(x[0] for x in tm_res[:5]) / 5.0
+                team_win_momentum = max(-0.6, min(0.6, l5_wr - tm_wr))
+                l5_mg = sum(x[1] for x in tm_res[:5]) / 5.0
+                p_mg = sum(x[1] for x in tm_res[5:]) / len(tm_res[5:])
+                scale_mg = 14.0 if lg == 'NFL' else 12.0
+                margin_trend = max(-1.5, min(1.5, (l5_mg - p_mg) / scale_mg))
             if opponent:
                 op_games = _team_recent(db, lg, opponent, cut)
                 if op_games and cut_d:
@@ -447,12 +549,14 @@ def hidden_context(db, lg, club, opponent, cut, stat, side, rows, opp_mult=1.0):
                     base_tot = 44.5 if lg == 'NFL' else 226.0
                     comb_tot = (sum(tm_totals + op_totals) / max(len(tm_totals + op_totals), 1))
                     scoring_env = max(-0.4, min(0.4, (comb_tot - base_tot) / base_tot))
+                    if op_totals:
+                        opp_pace_proxy = max(-0.4, min(0.4, ((sum(op_totals) / len(op_totals)) - base_tot) / base_tot))
                     if scoring_env >= 0.08:
                         factors.append(f'High-scoring env (~{int(round(comb_tot))} pts)')
                     elif scoring_env <= -0.08:
                         factors.append(f'Low-scoring grind (~{int(round(comb_tot))} pts)')
 
-        # Travel distance & timezone shift from player's last recorded venue
+        # Travel distance & timezone shift (FIXED: uses game date cut_d for accurate DST!)
         if rows:
             last_day, last_club = rows[0][0], rows[0][1]
             prev_row = db.execute(
@@ -467,8 +571,8 @@ def hidden_context(db, lg, club, opponent, cut, stat, side, rows, opp_mult=1.0):
                     factors.append(f'Long trip (~{int(round(dist,-2)):,} mi)')
                 _, _, tz1 = venues.city(lg, prev_city)
                 _, _, tz2 = venues.city(lg, game_city)
-                now = dt.datetime.now(dt.timezone.utc)
-                tz_shift = abs((now.astimezone(tz1).utcoffset() - now.astimezone(tz2).utcoffset()).total_seconds()) / 3600.0
+                ref_dt = dt.datetime(cut_d.year, cut_d.month, cut_d.day, 18, tzinfo=dt.timezone.utc) if cut_d else dt.datetime.now(dt.timezone.utc)
+                tz_shift = abs((ref_dt.astimezone(tz1).utcoffset() - ref_dt.astimezone(tz2).utcoffset()).total_seconds()) / 3600.0
                 if tz_shift >= 2:
                     factors.append(f'{int(tz_shift)}h timezone shift')
             except (KeyError, ValueError, TypeError):
@@ -487,7 +591,7 @@ def hidden_context(db, lg, club, opponent, cut, stat, side, rows, opp_mult=1.0):
             if inj_total >= 4:
                 factors.append(f'{inj_total} teammates out/IR')
 
-    # Workload trend, efficiency trend & stat volatility (boom/bust risk)
+    # Workload trend, efficiency trend, volatility, form slope, floor consistency, splits, starter trend & H2H
     loads = [float(r[3]) for r in rows if r[3] is not None and float(r[3]) > 0]
     workload_trend = 0.0
     if len(loads) >= 6:
@@ -510,11 +614,60 @@ def hidden_context(db, lg, club, opponent, cut, stat, side, rows, opp_mult=1.0):
 
     vals = [float(r[4]) for r in rows]
     volatility = 0.0
+    form_slope = 0.0
+    consistency_floor = 0.0
+    mu_all = sum(vals) / len(vals) if vals else 0.0
     if len(vals) >= 5:
-        mu = sum(vals) / len(vals)
-        if mu > 0.1:
-            sd = math.sqrt(sum((v - mu) ** 2 for v in vals) / len(vals))
-            volatility = min(2.5, sd / mu)
+        if mu_all > 0.1:
+            sd = math.sqrt(sum((v - mu_all) ** 2 for v in vals) / len(vals))
+            volatility = min(2.5, sd / mu_all)
+        l10_m = sum(vals[:10]) / len(vals[:10])
+        if l10_m > 0.1:
+            consistency_floor = min(1.5, min(vals[:5]) / l10_m)
+    # Linear momentum slope over last 8 games (chronological: oldest -> newest)
+    if len(vals) >= 6:
+        ys = list(reversed(vals[:8]))
+        m = len(ys)
+        xm = (m - 1) / 2.0
+        ym = sum(ys) / m
+        den = sum((i - xm) ** 2 for i in range(m))
+        if den > 0 and max(ym, 0.5) > 0:
+            slope = sum((i - xm) * (ys[i] - ym) for i in range(m)) / den
+            form_slope = max(-0.8, min(0.8, slope / max(ym, 0.5)))
+
+    # Home/away venue split delta for this player (shrunk by sample size)
+    home_away_split = 0.0
+    if tm_home_map and is_home in (0.0, 1.0) and mu_all > 0.1:
+        same_venue = [float(r[4]) for r in rows if r[0] in tm_home_map and tm_home_map[r[0]] == (is_home == 1.0)]
+        if len(same_venue) >= 2:
+            v_mean = sum(same_venue) / len(same_venue)
+            shrunk = (len(same_venue) * (v_mean - mu_all)) / (len(same_venue) + 4.0)
+            home_away_split = max(-0.5, min(0.5, shrunk / mu_all))
+
+    # Starter status jump/drop (recent 3g vs prior 10g)
+    starter_trend = 0.0
+    if pid and players.active(db):
+        st_rows = db.execute(
+            "SELECT starter FROM box WHERE lg=? AND pid=? AND day<? AND starter IS NOT NULL ORDER BY day DESC LIMIT 13",
+            (lg, pid, str(cut)),
+        ).fetchall()
+        if len(st_rows) >= 6:
+            rec_st = sum(int(r[0]) for r in st_rows[:3]) / 3.0
+            pri_st = sum(int(r[0]) for r in st_rows[3:]) / len(st_rows[3:])
+            starter_trend = max(-1.0, min(1.0, rec_st - pri_st))
+            if starter_trend >= 0.5:
+                factors.append('Promoted to starter')
+            elif starter_trend <= -0.5:
+                factors.append('Moved out of starting role')
+
+    # Player head-to-head delta vs this opponent (shrunk toward 0)
+    h2h_player_delta = 0.0
+    if opponent and mu_all > 0.1:
+        h2h_vals = [float(r[4]) for r in rows if r[2] == opponent]
+        if h2h_vals:
+            h_mean = sum(h2h_vals) / len(h2h_vals)
+            shrunk_h = (len(h2h_vals) * (h_mean - mu_all)) / (len(h2h_vals) + 4.0)
+            h2h_player_delta = max(-0.5, min(0.5, shrunk_h / mu_all))
 
     travel_fatigue_ix = travel_k / max(rest_days, 1.0)
     opp_delta = opp_mult - 1.0
@@ -531,6 +684,7 @@ def hidden_context(db, lg, club, opponent, cut, stat, side, rows, opp_mult=1.0):
         travel_fatigue_ix,
         surface_turf,
         weather_drag * sign,
+        is_dome,
         workload_trend * sign,
         eff_trend * sign,
         volatility,
@@ -538,6 +692,15 @@ def hidden_context(db, lg, club, opponent, cut, stat, side, rows, opp_mult=1.0):
         scoring_env * sign,
         blowout_risk * sign,
         inj_count * sign,
+        form_slope * sign,
+        consistency_floor * sign,
+        home_away_split * sign,
+        is_b2b * sign,
+        starter_trend * sign,
+        opp_pace_proxy * sign,
+        team_win_momentum * sign,
+        h2h_player_delta * sign,
+        margin_trend * sign,
     ]
     return vec, factors[:5]
 
@@ -612,13 +775,15 @@ def fit_leg(db, lg, pid, stat, side, threshold, cut, opponent=None, rows=None, u
     hidden_delta = 0.0
     factors = []
     if use_hidden:
-        h_vec, factors = hidden_context(db, lg, cur_club, opponent, cut, stat, side, rows, opp_mult=opp_mult)
+        h_vec, factors = hidden_context(db, lg, cur_club, opponent, cut, stat, side, rows, opp_mult=opp_mult, pid=pid)
         if pr.get('ridge'):
             hidden_delta = predict_ridge(pr['ridge'], h_vec)
     adj_prob = max(0.01, min(0.99, base_prob + hidden_delta))
 
-    # Held-out PAV isotonic calibration (AI-Research-Platform Experience)
-    if use_hidden and pr.get('calibration'):
+    # Held-out calibration: prefer Platt scaling (smooth 2-param logistic), fallback to smoothed PAV
+    if use_hidden and pr.get('platt'):
+        model_prob = apply_platt(adj_prob, pr['platt'], blend=0.80)
+    elif use_hidden and pr.get('calibration'):
         model_prob = apply_isotonic(adj_prob, pr['calibration'], blend=0.40)
     else:
         model_prob = adj_prob
@@ -658,6 +823,7 @@ def prior_corr(a, b):
     same_team = (a['club'] == b['club'])
     s1, s2 = {a['stat'], b['stat']}, (a['stat'], b['stat'])
     if same_player:
+        if s1 == {'ml', 'spread'}: return 0.82
         if s1 == {'passyd', 'passtd'}: return 0.52
         if s1 == {'passyd', 'att'}: return 0.62
         if s1 == {'rushyd', 'rush'}: return 0.72
@@ -670,8 +836,33 @@ def prior_corr(a, b):
         if s1 == {'pts', 'triples'}: return 0.55
         if s1 == {'pts', 'pra'} or s1 == {'pts', 'pr'} or s1 == {'pts', 'pa'}: return 0.85
         if s1 == {'reb', 'pra'} or s1 == {'ast', 'pra'}: return 0.55
+        # NHL same-player
+        if s1 == {'goals', 'nhl_pts'}: return 0.68
+        if s1 == {'goals', 'sog'}: return 0.38
+        if s1 == {'nhl_pts', 'nhl_ast'}: return 0.72
+        if s1 == {'nhl_pts', 'nhl_ppp'}: return 0.50
+        if s1 == {'nhl_ast', 'nhl_ppp'}: return 0.44
+        # MLB same-player
+        if s1 == {'mlb_hr', 'mlb_tb'}: return 0.78
+        if s1 == {'mlb_hr', 'mlb_rbi'}: return 0.58
+        if s1 == {'mlb_hr', 'mlb_h'}: return 0.45
+        if s1 == {'mlb_h', 'mlb_tb'}: return 0.80
+        if s1 == {'mlb_h', 'mlb_hrr'}: return 0.75
+        if s1 == {'mlb_runs', 'mlb_hrr'}: return 0.62
+        if s1 == {'mlb_rbi', 'mlb_hrr'}: return 0.62
+        if s1 == {'mlb_k', 'mlb_outs'}: return 0.55
+        if s1 == {'mlb_ha', 'mlb_outs'}: return -0.20
+        if s1 == {'mlb_ha', 'mlb_er'}: return 0.60
         return 0.35
     if same_team:
+        # Team moneyline/spread paired with same-team player props
+        if s1 & {'ml', 'spread'}:
+            other = (s1 - {'ml', 'spread'})
+            if other & {'passtd', 'passyd', 'rushyd', 'rush', 'anytd', 'rushtd', 'rectd'}: return 0.24
+            if other & {'pts', 'pra', 'triples'}: return 0.16
+            if other & {'goals', 'nhl_pts', 'saves'}: return 0.22
+            if other & {'mlb_h', 'mlb_hr', 'mlb_rbi', 'mlb_runs', 'mlb_hrr'}: return 0.18
+            if other & {'mlb_k', 'mlb_outs'}: return 0.18
         if ('passyd' in s1 or 'passtd' in s1) and (s1 & {'recyd', 'catches', 'targets', 'rectd', 'anytd'}):
             return 0.30 if 'recyd' in s1 or 'catches' in s1 else 0.25
         if s1 <= {'rushyd', 'rush', 'rushrec'} and a['pos'] == 'RB' and b['pos'] == 'RB':
@@ -680,12 +871,29 @@ def prior_corr(a, b):
             return -0.05
         if a['lg'] == 'NBA' and s1 <= {'pts', 'triples'}:
             return -0.08
+        if a['lg'] == 'NHL' and s1 <= {'goals', 'nhl_pts', 'nhl_ast', 'nhl_ppp'}:
+            return 0.18
+        if a['lg'] == 'MLB' and s1 <= {'mlb_h', 'mlb_hr', 'mlb_rbi', 'mlb_runs', 'mlb_hrr'}:
+            return 0.15
         return 0.0
+    # Same-game total paired with player props or opposing team bets
+    if 'total' in s1:
+        other = s1 - {'total'}
+        if other & {'passyd', 'passtd', 'recyd', 'rushyd', 'anytd', 'pts', 'pra', 'goals', 'nhl_pts', 'mlb_h', 'mlb_hr', 'mlb_rbi', 'mlb_runs', 'mlb_hrr'}:
+            return 0.26
+        if other & {'saves'}: return 0.18
+        if other & {'mlb_k', 'mlb_er'}: return 0.20 if 'mlb_er' in other else -0.18
+        return 0.0
+    # Opposing team moneylines/spreads in same game are strictly anti-correlated!
+    if s1 <= {'ml', 'spread'}:
+        return -0.82 if s1 == {'ml', 'spread'} else -0.92
     # Opposing teams in same game (shootout effect)
     if a['lg'] == 'NFL' and s1 <= {'passyd', 'passtd', 'recyd'}:
         return 0.10
     if a['lg'] == 'NFL' and ('passyd' in s1 and 'rushyd' in s1):
         return -0.08
+    if a['lg'] == 'NBA' and s1 <= {'pts', 'pra', 'triples'}:
+        return 0.08
     return 0.0
 
 
@@ -868,30 +1076,41 @@ def simulate_combo(db, leg_specs, side='yes', allowed_misses=0, n_sims=4000, see
 
 # ---------- Strict walk-forward out-of-sample backtest ----------
 
-def backtest(db, lg='NFL', limit_games=600, params=None, events=None):
-    """Walk-forward test comparing raw 50g rate vs recency/club/matchup model."""
+def _synth_line(vals, stat):
+    """Leak-free player-relative synthetic sportsbook line (rolling prior median, rounded to .5)."""
+    sv = sorted(float(v) for v in vals)
+    med = sv[len(sv) // 2]
+    if stat in COUNT_STATS:
+        return max(0.5, math.floor(med) + 0.5)
+    return max(0.5, math.floor(med) + 0.5)
+
+
+def backtest(db, lg='NFL', limit_games=1200, params=None, events=None, relative_lines=True):
+    """Walk-forward test comparing raw 50g rate vs tuned 28-feature model on realistic player lines."""
     sample_stats = (
-        [('passyd', 224.5), ('rushyd', 49.5), ('recyd', 39.5), ('passtd', 1.5), ('anytd', 0.5)]
+        ['passyd', 'rushyd', 'recyd', 'passtd', 'anytd', 'longrush']
         if lg == 'NFL'
-        else [('pts', 19.5), ('reb', 5.5), ('ast', 4.5), ('triples', 2.5)]
+        else ['pts', 'reb', 'ast', 'triples']
     )
     if events is None:
         events = []
-        for stat, line in sample_stats:
+        for stat in sample_stats:
             expr = players.STAT_SQL[stat]
-            cond = 'att >= 15' if stat in ('passyd', 'passtd') else ('rush >= 8' if stat == 'rushyd' else ('targets >= 3' if stat in ('recyd', 'anytd') else 'load >= 20'))
+            cond = 'att >= 15' if stat in ('passyd', 'passtd') else ('rush >= 6' if stat in ('rushyd', 'longrush') else ('targets >= 3' if stat in ('recyd', 'anytd') else 'load >= 20'))
             rows = db.execute(
-                f"SELECT day, pid, opponent, {expr} FROM box WHERE lg=? AND day>='2026-10-01' AND {cond} AND {expr} IS NOT NULL ORDER BY day DESC LIMIT ?",
+                f"SELECT day, pid, opponent, {expr} FROM box WHERE lg=? AND day>='2026-09-01' AND {cond} AND {expr} IS NOT NULL ORDER BY day DESC LIMIT ?",
                 (lg, limit_games // len(sample_stats)),
             ).fetchall()
             for r in rows:
-                events.append((stat, line, *r))
+                events.append((stat, None, *r))
     raw_b, mod_b, raw_ll, mod_ll, n = 0.0, 0.0, 0.0, 0.0, 0
     for stat, line, day, pid, opp, actual in events:
-        fit = fit_leg(db, lg, pid, stat, 'over', line, day, opponent=opp, params=params)
-        if fit['games'] < 20:
+        hr = fetch_rows(db, lg, pid, stat, day, limit=50)
+        if len(hr) < 20:
             continue
-        y = 1.0 if actual > line else 0.0
+        use_line = _synth_line([r[4] for r in hr], stat) if (relative_lines or line is None) else line
+        fit = fit_leg(db, lg, pid, stat, 'over', use_line, day, opponent=opp, rows=hr, params=params)
+        y = 1.0 if actual > use_line else 0.0
         pr = min(max(fit['raw_rate'], 0.02), 0.98)
         pm = min(max(fit['model_prob'], 0.02), 0.98)
         raw_b += (pr - y) ** 2
@@ -908,36 +1127,42 @@ def backtest(db, lg='NFL', limit_games=600, params=None, events=None):
     )
 
 
-def tune(db, limit_games=650):
-    """3-split chronological walk-forward tuning (train Ridge -> validate λ -> held-out PAV calibration)."""
+def tune(db, limit_games=2400):
+    """Multi-season 3-split chronological walk-forward tuning with player-relative lines & Platt/PAV gating."""
     out = {}
     for lg in ('NFL', 'NBA'):
         sample_stats = (
-            [('passyd', 224.5), ('rushyd', 49.5), ('recyd', 39.5), ('passtd', 1.5), ('anytd', 0.5), ('longrush', 11.5)]
+            ['passyd', 'rushyd', 'recyd', 'passtd', 'anytd', 'longrush']
             if lg == 'NFL'
-            else [('pts', 19.5), ('reb', 5.5), ('ast', 4.5), ('triples', 2.5)]
+            else ['pts', 'reb', 'ast', 'triples']
         )
+        per_stat = limit_games // len(sample_stats)
         events = []
-        for stat, line in sample_stats:
+        for stat in sample_stats:
             expr = players.STAT_SQL[stat]
             cond = 'att >= 15' if stat in ('passyd', 'passtd') else ('rush >= 6' if stat in ('rushyd', 'longrush') else ('targets >= 3' if stat in ('recyd', 'anytd') else 'load >= 20'))
-            rows = db.execute(
-                f"SELECT day, pid, opponent, {expr} FROM box WHERE lg=? AND day>='2026-10-01' AND {cond} AND {expr} IS NOT NULL ORDER BY day DESC LIMIT ?",
-                (lg, limit_games // len(sample_stats)),
+            # Sample evenly across 2024-09-01 .. present (includes full 2025 outdoor NFL weather games!)
+            all_rows = db.execute(
+                f"SELECT day, pid, opponent, {expr} FROM box WHERE lg=? AND day>='2024-09-01' AND {cond} AND {expr} IS NOT NULL ORDER BY day ASC",
+                (lg,),
             ).fetchall()
-            for r in rows:
-                events.append((stat, line, *r))
+            if len(all_rows) > per_stat:
+                step = len(all_rows) / per_stat
+                all_rows = [all_rows[int(i * step)] for i in range(per_stat)]
+            for r in all_rows:
+                events.append((stat, *r))
         # Sort strictly chronologically for leak-free 3-split validation
-        events.sort(key=lambda e: e[2])
+        events.sort(key=lambda e: e[1])
         cache = []
-        for stat, line, day, pid, opp, actual in events:
+        for stat, day, pid, opp, actual in events:
             hr = fetch_rows(db, lg, pid, stat, day, limit=50)
             if len(hr) >= 20:
+                line = _synth_line([r[4] for r in hr], stat)
                 opp_m = opponent_multiplier(db, lg, stat, opp, day)
-                h_vec, _ = hidden_context(db, lg, hr[0][1], opp, day, stat, 'over', hr, opp_mult=opp_m)
+                h_vec, _ = hidden_context(db, lg, hr[0][1], opp, day, stat, 'over', hr, opp_mult=opp_m, pid=pid)
                 cache.append((stat, line, day, pid, opp, actual, hr, h_vec))
         n = len(cache)
-        if n < 80:
+        if n < 120:
             out[lg] = dict(DEFAULT_PARAMS[lg], tuned_at=dt.datetime.now(dt.timezone.utc).date().isoformat(), n=n)
             continue
         i_val = n // 2
@@ -948,7 +1173,7 @@ def tune(db, limit_games=650):
         best = dict(DEFAULT_PARAMS[lg])
         best_base = 999.0
         for hl in ((6.0, 9.0, 12.0) if lg == 'NFL' else (8.0, 12.0, 16.0)):
-            for cd in (0.25, 0.35, 0.55):
+            for cd in (0.25, 0.40, 0.60):
                 for bp in (0.50, 0.65, 0.80):
                     cand = dict(half_life=hl, club_decay=cd, blend_param=bp, prior_strength=2.5)
                     ll = 0.0
@@ -962,7 +1187,7 @@ def tune(db, limit_games=650):
                         best_base = score
                         best = cand
 
-        # 2. Fit ContextualSelector Ridge residual on train residuals, gate penalty λ on val split (switcher.py)
+        # 2. Fit ContextualSelector Ridge residual on train residuals, gate penalty λ on val split
         X_tr, r_tr = [], []
         for stat, line, day, pid, opp, actual, hr, hv in train_s:
             fit = fit_leg(db, lg, pid, stat, 'over', line, day, opponent=opp, rows=hr, params=best, use_hidden=False)
@@ -982,14 +1207,14 @@ def tune(db, limit_games=650):
         base_val_ll = val_ll(None)
         best_ridge = None
         best_val_ll = base_val_ll
-        for lam in (15.0, 50.0, 150.0, 500.0):
+        for lam in (25.0, 100.0, 300.0, 1000.0, 3000.0):
             rm = fit_ridge(X_tr, r_tr, lam)
             sc = val_ll(rm)
             if sc < best_val_ll - 1e-4:
                 best_val_ll = sc
                 best_ridge = rm
 
-        # 3. Fit held-out PAV isotonic calibrator on final calibration split (experience.py)
+        # 3. Held-out calibration: pick best of uncalibrated vs Platt scaling vs smoothed min-bucket PAV
         cal_pts = []
         cal_pre = 0.0
         for stat, line, day, pid, opp, actual, hr, hv in cal_s:
@@ -998,21 +1223,50 @@ def tune(db, limit_games=650):
             y = 1.0 if actual > line else 0.0
             cal_pts.append((p, y))
             cal_pre += -(y * math.log(p) + (1.0 - y) * math.log(1.0 - p))
-        blocks = pool_isotonic(cal_pts)
-        cal_post = sum(-(y * math.log(max(0.02, min(0.98, apply_isotonic(p, blocks)))) + (1.0 - y) * math.log(max(0.02, min(0.98, 1.0 - apply_isotonic(p, blocks))))) for p, y in cal_pts)
-        use_blocks = blocks if cal_post < cal_pre else None
+
+        def score_ll(fn):
+            return sum(-(y * math.log(max(0.02, min(0.98, fn(p)))) + (1.0 - y) * math.log(max(0.02, min(0.98, 1.0 - fn(p))))) for p, y in cal_pts)
+
+        # Evaluate on second half of cal_s? Even cleaner: 2-fold CV inside cal_s to prevent in-sample calibration bias!
+        mid_c = len(cal_pts) // 2
+        platt_m = fit_platt(cal_pts[:mid_c], l2=1.0)
+        blocks_m = pool_isotonic(cal_pts[:mid_c], min_n=max(20, len(cal_pts[:mid_c]) // 10))
+        eval_pts = cal_pts[mid_c:]
+        ev_raw = sum(-(y * math.log(max(0.02, min(0.98, p))) + (1.0 - y) * math.log(max(0.02, min(0.98, 1.0 - p)))) for p, y in eval_pts)
+        ev_platt = sum(-(y * math.log(max(0.02, min(0.98, apply_platt(p, platt_m)))) + (1.0 - y) * math.log(max(0.02, min(0.98, 1.0 - apply_platt(p, platt_m))))) for p, y in eval_pts) if platt_m else ev_raw
+        ev_pav = sum(-(y * math.log(max(0.02, min(0.98, apply_isotonic(p, blocks_m)))) + (1.0 - y) * math.log(max(0.02, min(0.98, 1.0 - apply_isotonic(p, blocks_m))))) for p, y in eval_pts) if blocks_m else ev_raw
+
+        cal_kind = 'none'
+        final_platt = None
+        final_blocks = None
+        best_ev = ev_raw
+        if platt_m and ev_platt < best_ev - 1e-4:
+            cal_kind = 'platt'
+            best_ev = ev_platt
+            final_platt = fit_platt(cal_pts, l2=1.0)
+        if blocks_m and ev_pav < best_ev - 1e-4:
+            cal_kind = 'pav'
+            best_ev = ev_pav
+            final_platt = None
+            final_blocks = pool_isotonic(cal_pts, min_n=max(20, len(cal_pts) // 10))
+
+        # Track non-zero feature count so we never silently ship dead features
+        nz_feats = sum(1 for v in (best_ridge['scale'] if best_ridge else []) if abs(v - 1.0) > 1e-5)
 
         best['ridge'] = best_ridge
-        best['calibration'] = use_blocks
+        best['platt'] = final_platt
+        best['calibration'] = final_blocks
+        best['cal_kind'] = cal_kind
+        best['n_hidden'] = len(HIDDEN_NAMES)
         best['ridge_gain'] = round(base_val_ll - best_val_ll, 4)
-        best['cal_logloss_pre'] = round(cal_pre / len(cal_s), 4)
-        best['cal_logloss_post'] = round(min(cal_pre, cal_post) / len(cal_s), 4)
+        best['cal_logloss_pre'] = round(ev_raw / max(1, len(eval_pts)), 4)
+        best['cal_logloss_post'] = round(best_ev / max(1, len(eval_pts)), 4)
         best['tuned_at'] = dt.datetime.now(dt.timezone.utc).date().isoformat()
         best['n'] = n
         out[lg] = best
-        print(lg, f'tuned (train={len(train_s)}, val={len(val_s)}, cal={len(cal_s)}):',
-              {k: best[k] for k in ('half_life', 'club_decay', 'blend_param', 'ridge_gain', 'cal_logloss_pre', 'cal_logloss_post')},
-              'ridge_active=' + str(best_ridge is not None), 'pav_active=' + str(use_blocks is not None), flush=True)
+        print(lg, f'tuned (train={len(train_s)}, val={len(val_s)}, cal={len(cal_s)}, hidden={len(HIDDEN_NAMES)}, active_vars={nz_feats}):',
+              {k: best[k] for k in ('half_life', 'club_decay', 'blend_param', 'ridge_gain', 'cal_kind', 'cal_logloss_pre', 'cal_logloss_post')},
+              'ridge_active=' + str(best_ridge is not None), flush=True)
     PARAMS_FILE.write_text(json.dumps(out, indent=2) + '\n')
     return out
 
