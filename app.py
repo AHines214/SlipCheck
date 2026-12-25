@@ -197,7 +197,8 @@ def analyze(db,q):
                 fit=model.fit_leg(db,lg,pid,col,side,line,cut)
                 if fit['model_prob'] is not None:
                     pos_row=db.execute("SELECT pos FROM box WHERE lg=? AND pid=? ORDER BY day DESC LIMIT 1",(lg,pid)).fetchone()
-                    md=dict(prob=fit['model_prob'],last10_rate=fit['last10_rate'],club_rate=fit['club_rate'],
+                    md=dict(prob=fit['model_prob'],base_prob=fit['base_prob'],hidden_delta=fit['hidden_delta'],
+                        ci95=fit['ci95'],factors=fit['factors'],last10_rate=fit['last10_rate'],club_rate=fit['club_rate'],
                         club_n=fit['club_n'],club=fit['club'],opp=fit['opponent'],opp_mult=fit['opp_mult'],
                         w_mean=fit['w_mean'],confidence=fit['confidence'])
                     if mkt_p is not None:

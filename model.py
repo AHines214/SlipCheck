@@ -8,6 +8,7 @@ import sqlite3
 from collections import defaultdict
 
 import players
+import venues
 
 PARAMS_FILE = pathlib.Path(__file__).resolve().parent / 'model_params.json'
 DEFAULT_PARAMS = {
@@ -236,16 +237,226 @@ def opponent_multiplier(db, lg, stat, opp, cut, pos=None):
     return ratio
 
 
+def wilson_ci(hits, n, z=1.96):
+    """Exact Wilson 95% confidence interval (from AI-Research-Platform reliability.py)."""
+    if not n:
+        return [0.0, 1.0]
+    p = hits / n
+    scale = 1.0 + z * z / n
+    center = (p + z * z / (2.0 * n)) / scale
+    radius = z * math.sqrt(max(0.0, p * (1.0 - p) / n + z * z / (4.0 * n * n))) / scale
+    return [round(max(0.0, center - radius), 4), round(min(1.0, center + radius), 4)]
+
+
+def pool_isotonic(points):
+    """Pool Adjacent Violators isotonic calibrator (from AI-Research-Platform experience.py)."""
+    by_score = defaultdict(lambda: [0, 0])
+    for score, right in points:
+        key = round(float(score), 4)
+        by_score[key][0] += int(right)
+        by_score[key][1] += 1
+    blocks = []
+    for x, (k, n) in sorted(by_score.items()):
+        blocks.append([x, x, k, n])
+        while len(blocks) > 1:
+            a, b = blocks[-2:]
+            if a[2] * b[3] <= b[2] * a[3]:
+                break
+            blocks[-2:] = [[a[0], b[1], a[2] + b[2], a[3] + b[3]]]
+    return blocks
+
+
+def apply_isotonic(prob, blocks, blend=0.40):
+    """Map probability smoothly through frozen PAV blocks (conservatively blended)."""
+    if not blocks:
+        return prob
+    # Find enclosing block or clamp to ends
+    if prob <= blocks[0][0]:
+        cal = blocks[0][2] / blocks[0][3]
+    elif prob >= blocks[-1][1]:
+        cal = blocks[-1][2] / blocks[-1][3]
+    else:
+        cal = prob
+        for lo, hi, k, n in blocks:
+            if lo <= prob <= hi:
+                cal = k / n
+                break
+            if prob < lo:
+                cal = k / n
+                break
+    return max(0.01, min(0.99, (1.0 - blend) * prob + blend * cal))
+
+
+def solve_linear(A, b):
+    """Pure-stdlib Gaussian elimination with partial pivoting for small Ridge systems."""
+    n = len(b)
+    M = [list(A[i]) + [b[i]] for i in range(n)]
+    for col in range(n):
+        piv = max(range(col, n), key=lambda r: abs(M[r][col]))
+        if abs(M[piv][col]) < 1e-12:
+            return [0.0] * n
+        M[col], M[piv] = M[piv], M[col]
+        d = M[col][col]
+        for j in range(col, n + 1):
+            M[col][j] /= d
+        for r in range(n):
+            if r == col:
+                continue
+            f = M[r][col]
+            for j in range(col, n + 1):
+                M[r][j] -= f * M[col][j]
+    return [M[i][n] for i in range(n)]
+
+
+def fit_ridge(X, y, penalty):
+    """L2-regularized ContextualSelector Ridge estimator (pure stdlib)."""
+    n = len(X)
+    if not n:
+        return None
+    p = len(X[0])
+    center = [sum(row[j] for row in X) / n for j in range(p)]
+    scale = []
+    for j in range(p):
+        var = sum((row[j] - center[j]) ** 2 for row in X) / n
+        sd = math.sqrt(var)
+        scale.append(sd if sd > 1e-6 else 1.0)
+    Z = [[(row[j] - center[j]) / scale[j] for j in range(p)] for row in X]
+    offset = sum(y) / n
+    A = [[sum(Z[i][r] * Z[i][c] for i in range(n)) + (penalty if r == c else 0.0) for c in range(p)] for r in range(p)]
+    rhs = [sum(Z[i][r] * (y[i] - offset) for i in range(n)) for r in range(p)]
+    coef = solve_linear(A, rhs)
+    return dict(center=[round(v, 5) for v in center], scale=[round(v, 5) for v in scale],
+                offset=round(offset, 5), coef=[round(v, 5) for v in coef], penalty=penalty)
+
+
+def predict_ridge(model_dict, x):
+    if not model_dict or not model_dict.get('coef'):
+        return 0.0
+    c, s, b = model_dict['center'], model_dict['scale'], model_dict['coef']
+    delta = model_dict['offset'] + sum(((x[j] - c[j]) / s[j]) * b[j] for j in range(len(b)))
+    return max(-0.18, min(0.18, delta))
+
+
+HIDDEN_NAMES = ['is_home', 'rest_days', 'travel_k', 'workload_trend', 'opp_def_delta', 'injury_count', 'weather_drag']
+
+
+def hidden_context(db, lg, club, opponent, cut, stat, side, rows, opp_mult=1.0):
+    """Extract 7 leak-free hidden game/role/travel/weather/injury features + plain-English drivers."""
+    is_home = 0.5
+    rest_days = 7.0 if lg == 'NFL' else 2.0
+    travel_k = 0.0
+    weather_drag = 0.0
+    inj_count = 0.0
+    factors = []
+
+    if club and players.active(db):
+        # Upcoming game venue & weather (on or after cut)
+        sched = db.execute(
+            "SELECT day, away, home, roof, temperature, wind FROM schedule WHERE lg=? AND day>=? AND (away=? OR home=?) ORDER BY day LIMIT 1",
+            (lg, str(cut), club, club),
+        ).fetchone()
+        game_city = club
+        if sched:
+            _, away, home, roof, temp, wind = sched
+            is_home = 1.0 if home == club else 0.0
+            game_city = home
+            if opponent is None:
+                opponent = home if away == club else away
+            factors.append('Home game' if is_home == 1.0 else f'Road game at {home}')
+            if lg == 'NFL' and roof and 'dome' not in str(roof).lower() and 'closed' not in str(roof).lower():
+                try:
+                    w = float(wind) if wind not in ('', None) else 0.0
+                    t = float(temp) if temp not in ('', None) else 60.0
+                    drag = 0.0
+                    if w >= 12:
+                        drag += min(1.0, (w - 10.0) / 15.0)
+                        factors.append(f'Windy outdoor game ({int(w)} mph)')
+                    if t <= 35:
+                        drag += min(0.7, (38.0 - t) / 25.0)
+                        factors.append(f'Cold game ({int(t)}°F)')
+                    # Wind/cold hurts passing, slightly boosts rushing volume
+                    weather_drag = -drag if stat in ('passyd', 'passtd', 'recyd', 'catches', 'att', 'longrec') else (0.35 * drag if stat in ('rushyd', 'rush') else 0.0)
+                except (TypeError, ValueError):
+                    pass
+
+        # Rest days & travel distance from most recent recorded game strictly before cut
+        if rows:
+            last_day, last_club, last_opp = rows[0][0], rows[0][1], rows[0][2]
+            try:
+                gap = (dt.date.fromisoformat(str(cut)) - dt.date.fromisoformat(last_day)).days
+                rest_days = float(max(0, min(gap, 14)))
+                if lg == 'NBA' and gap <= 1:
+                    factors.append('Back-to-back fatigue (0–1d rest)')
+                elif lg == 'NFL' and gap <= 5:
+                    factors.append(f'Short week ({gap}d rest)')
+            except (TypeError, ValueError):
+                pass
+            prev_row = db.execute(
+                "SELECT home FROM schedule WHERE lg=? AND day=? AND (away=? OR home=?) LIMIT 1",
+                (lg, last_day, last_club, last_club),
+            ).fetchone()
+            prev_city = prev_row[0] if prev_row else last_club
+            try:
+                dist = venues.distance(lg, prev_city, game_city)
+                travel_k = min(3.5, dist / 1000.0)
+                if dist >= 1400:
+                    factors.append(f'Long trip (~{int(round(dist,-2)):,} mi)')
+            except (KeyError, ValueError):
+                pass
+
+        # Team injury pressure (number of reported Out / IR / Questionable players)
+        inj = db.execute(
+            "SELECT note FROM availability WHERE lg=? AND club=? AND day<=? ORDER BY day DESC LIMIT 1",
+            (lg, club, str(cut)),
+        ).fetchone()
+        if inj and inj[0]:
+            import re as _re
+            nums = [int(m.group(1)) for m in _re.finditer(r'(\d+)\s+(?:out|injured reserve|doubtful)', inj[0].lower())]
+            inj_total = sum(nums)
+            inj_count = min(2.0, inj_total / 8.0)
+            if inj_total >= 4:
+                factors.append(f'{inj_total} teammates out/IR (extra usage possible)')
+
+    # Workload/usage trend (last 3 games snaps/minutes vs prior average)
+    loads = [float(r[3]) for r in rows if r[3] is not None and float(r[3]) > 0]
+    workload_trend = 0.0
+    if len(loads) >= 6:
+        recent = sum(loads[:3]) / 3.0
+        prior = sum(loads[3:15]) / len(loads[3:15])
+        if prior > 0:
+            workload_trend = max(-0.5, min(0.5, (recent - prior) / prior))
+            if workload_trend >= 0.12:
+                unit = 'snaps' if lg == 'NFL' else 'minutes'
+                factors.append(f'Usage trending up (+{int(round(workload_trend*100))}% {unit})')
+            elif workload_trend <= -0.12:
+                unit = 'snaps' if lg == 'NFL' else 'minutes'
+                factors.append(f'Usage trending down ({int(round(workload_trend*100))}% {unit})')
+
+    opp_delta = opp_mult - 1.0
+    # Sign features relative to bet direction so Ridge learns consistent over/under effects
+    sign = 1.0 if side in ('over', 'yes') else -1.0
+    vec = [
+        is_home,
+        (rest_days - (7.0 if lg == 'NFL' else 2.0)) / (3.0 if lg == 'NFL' else 1.5),
+        travel_k,
+        workload_trend * sign,
+        opp_delta * sign,
+        inj_count * sign,
+        weather_drag * sign,
+    ]
+    return vec, factors[:4]
+
+
 # ---------- Per-leg statistical model ----------
 
-def fit_leg(db, lg, pid, stat, side, threshold, cut, opponent=None, rows=None, use_opp=True, params=None):
-    """Return recency/club/opponent-adjusted probability & diagnostics for one prop leg."""
+def fit_leg(db, lg, pid, stat, side, threshold, cut, opponent=None, rows=None, use_opp=True, params=None, use_hidden=True):
+    """Return recency/club/opponent + Ridge hidden-variable + PAV-calibrated probability & Wilson 95% CI."""
     if rows is None:
         rows = fetch_rows(db, lg, pid, stat, cut, limit=50)
     n = len(rows)
     if n == 0:
         return dict(games=0, model_prob=None, raw_rate=None, last10_rate=None, opp_mult=1.0,
-                    confidence='none', club=None, rows=[])
+                    confidence='none', club=None, ci95=[0.0, 1.0], factors=[], rows=[])
     pr = params or load_params(lg)
     cur_club = rows[0][1]
     half_life = float(pr.get('half_life', 6.0 if lg == 'NFL' else 10.0))
@@ -265,7 +476,9 @@ def fit_leg(db, lg, pid, stat, side, threshold, cut, opponent=None, rows=None, u
     # Empirical rates
     is_over = (side in ('over', 'yes'))
     hits_vec = [1.0 if (v > threshold if is_over else v < threshold) else 0.0 for v in vals]
-    raw_rate = sum(hits_vec) / n
+    raw_hits = int(sum(hits_vec))
+    raw_rate = raw_hits / n
+    ci95 = wilson_ci(raw_hits, n)
     l10 = hits_vec[:10]
     last10_rate = sum(l10) / len(l10)
     w_emp = sum(h * w for h, w in zip(hits_vec, weights)) / wsum
@@ -298,14 +511,32 @@ def fit_leg(db, lg, pid, stat, side, threshold, cut, opponent=None, rows=None, u
     eff_n = (wsum * wsum) / max(sum(w * w for w in weights), 1e-9)
     base_prior = float(pr.get('prior_strength', 2.5))
     prior_strength = base_prior if n >= 20 else max(base_prior * 2.0, 5.0)
-    model_prob = (eff_n * blend + prior_strength * 0.5) / (eff_n + prior_strength)
-    model_prob = max(0.01, min(0.99, model_prob))
+    base_prob = max(0.01, min(0.99, (eff_n * blend + prior_strength * 0.5) / (eff_n + prior_strength)))
+
+    # Hidden variables + gated Ridge residual adjustment (AI-Research-Platform ContextualSelector/Switcher)
+    hidden_delta = 0.0
+    factors = []
+    if use_hidden:
+        h_vec, factors = hidden_context(db, lg, cur_club, opponent, cut, stat, side, rows, opp_mult=opp_mult)
+        if pr.get('ridge'):
+            hidden_delta = predict_ridge(pr['ridge'], h_vec)
+    adj_prob = max(0.01, min(0.99, base_prob + hidden_delta))
+
+    # Held-out PAV isotonic calibration (AI-Research-Platform Experience)
+    if use_hidden and pr.get('calibration'):
+        model_prob = apply_isotonic(adj_prob, pr['calibration'], blend=0.40)
+    else:
+        model_prob = adj_prob
 
     conf = 'high' if n >= 30 and eff_n >= 10 else ('medium' if n >= 15 else 'low')
     return dict(
         games=n,
         eff_n=round(eff_n, 1),
         model_prob=round(model_prob, 4),
+        base_prob=round(base_prob, 4),
+        hidden_delta=round(hidden_delta, 4),
+        ci95=ci95,
+        factors=factors,
         raw_rate=round(raw_rate, 4),
         last10_rate=round(last10_rate, 4),
         last10_n=len(l10),
@@ -582,52 +813,111 @@ def backtest(db, lg='NFL', limit_games=600, params=None, events=None):
     )
 
 
-def tune(db, limit_games=450):
-    """Out-of-sample walk-forward grid search; updates model_params.json only when improved."""
+def tune(db, limit_games=650):
+    """3-split chronological walk-forward tuning (train Ridge -> validate λ -> held-out PAV calibration)."""
     out = {}
     for lg in ('NFL', 'NBA'):
         sample_stats = (
-            [('passyd', 224.5), ('rushyd', 49.5), ('recyd', 39.5), ('passtd', 1.5), ('anytd', 0.5)]
+            [('passyd', 224.5), ('rushyd', 49.5), ('recyd', 39.5), ('passtd', 1.5), ('anytd', 0.5), ('longrush', 11.5)]
             if lg == 'NFL'
             else [('pts', 19.5), ('reb', 5.5), ('ast', 4.5), ('triples', 2.5)]
         )
         events = []
         for stat, line in sample_stats:
             expr = players.STAT_SQL[stat]
-            cond = 'att >= 15' if stat in ('passyd', 'passtd') else ('rush >= 8' if stat == 'rushyd' else ('targets >= 3' if stat in ('recyd', 'anytd') else 'load >= 20'))
+            cond = 'att >= 15' if stat in ('passyd', 'passtd') else ('rush >= 6' if stat in ('rushyd', 'longrush') else ('targets >= 3' if stat in ('recyd', 'anytd') else 'load >= 20'))
             rows = db.execute(
                 f"SELECT day, pid, opponent, {expr} FROM box WHERE lg=? AND day>='2026-10-01' AND {cond} AND {expr} IS NOT NULL ORDER BY day DESC LIMIT ?",
                 (lg, limit_games // len(sample_stats)),
             ).fetchall()
             for r in rows:
                 events.append((stat, line, *r))
-        # Pre-fetch history rows once for speed
+        # Sort strictly chronologically for leak-free 3-split validation
+        events.sort(key=lambda e: e[2])
         cache = []
         for stat, line, day, pid, opp, actual in events:
             hr = fetch_rows(db, lg, pid, stat, day, limit=50)
             if len(hr) >= 20:
-                cache.append((stat, line, day, pid, opp, actual, hr))
+                opp_m = opponent_multiplier(db, lg, stat, opp, day)
+                h_vec, _ = hidden_context(db, lg, hr[0][1], opp, day, stat, 'over', hr, opp_mult=opp_m)
+                cache.append((stat, line, day, pid, opp, actual, hr, h_vec))
+        n = len(cache)
+        if n < 80:
+            out[lg] = dict(DEFAULT_PARAMS[lg], tuned_at=dt.datetime.now(dt.timezone.utc).date().isoformat(), n=n)
+            continue
+        i_val = n // 2
+        i_cal = (3 * n) // 4
+        train_s, val_s, cal_s = cache[:i_val], cache[i_val:i_cal], cache[i_cal:]
+
+        # 1. Tune base decay params on train split
         best = dict(DEFAULT_PARAMS[lg])
-        best_score = 999.0
-        for hl in ((4.0, 6.0, 9.0, 12.0) if lg == 'NFL' else (6.0, 10.0, 14.0, 20.0)):
+        best_base = 999.0
+        for hl in ((6.0, 9.0, 12.0) if lg == 'NFL' else (8.0, 12.0, 16.0)):
             for cd in (0.25, 0.35, 0.55):
                 for bp in (0.50, 0.65, 0.80):
                     cand = dict(half_life=hl, club_decay=cd, blend_param=bp, prior_strength=2.5)
                     ll = 0.0
-                    for stat, line, day, pid, opp, actual, hr in cache:
-                        fit = fit_leg(db, lg, pid, stat, 'over', line, day, opponent=opp, rows=hr, params=cand)
+                    for stat, line, day, pid, opp, actual, hr, _ in train_s:
+                        fit = fit_leg(db, lg, pid, stat, 'over', line, day, opponent=opp, rows=hr, params=cand, use_hidden=False)
                         y = 1.0 if actual > line else 0.0
                         pm = min(max(fit['model_prob'], 0.02), 0.98)
                         ll += -(y * math.log(pm) + (1.0 - y) * math.log(1.0 - pm))
-                    score = ll / max(len(cache), 1)
-                    if score < best_score:
-                        best_score = score
+                    score = ll / len(train_s)
+                    if score < best_base:
+                        best_base = score
                         best = cand
+
+        # 2. Fit ContextualSelector Ridge residual on train residuals, gate penalty λ on val split (switcher.py)
+        X_tr, r_tr = [], []
+        for stat, line, day, pid, opp, actual, hr, hv in train_s:
+            fit = fit_leg(db, lg, pid, stat, 'over', line, day, opponent=opp, rows=hr, params=best, use_hidden=False)
+            y = 1.0 if actual > line else 0.0
+            X_tr.append(hv)
+            r_tr.append(y - fit['base_prob'])
+
+        def val_ll(ridge_m):
+            ll = 0.0
+            for stat, line, day, pid, opp, actual, hr, hv in val_s:
+                fit = fit_leg(db, lg, pid, stat, 'over', line, day, opponent=opp, rows=hr, params=best, use_hidden=False)
+                p = max(0.02, min(0.98, fit['base_prob'] + (predict_ridge(ridge_m, hv) if ridge_m else 0.0)))
+                y = 1.0 if actual > line else 0.0
+                ll += -(y * math.log(p) + (1.0 - y) * math.log(1.0 - p))
+            return ll / len(val_s)
+
+        base_val_ll = val_ll(None)
+        best_ridge = None
+        best_val_ll = base_val_ll
+        for lam in (15.0, 50.0, 150.0, 500.0):
+            rm = fit_ridge(X_tr, r_tr, lam)
+            sc = val_ll(rm)
+            if sc < best_val_ll - 1e-4:
+                best_val_ll = sc
+                best_ridge = rm
+
+        # 3. Fit held-out PAV isotonic calibrator on final calibration split (experience.py)
+        cal_pts = []
+        cal_pre = 0.0
+        for stat, line, day, pid, opp, actual, hr, hv in cal_s:
+            fit = fit_leg(db, lg, pid, stat, 'over', line, day, opponent=opp, rows=hr, params=best, use_hidden=False)
+            p = max(0.02, min(0.98, fit['base_prob'] + (predict_ridge(best_ridge, hv) if best_ridge else 0.0)))
+            y = 1.0 if actual > line else 0.0
+            cal_pts.append((p, y))
+            cal_pre += -(y * math.log(p) + (1.0 - y) * math.log(1.0 - p))
+        blocks = pool_isotonic(cal_pts)
+        cal_post = sum(-(y * math.log(max(0.02, min(0.98, apply_isotonic(p, blocks)))) + (1.0 - y) * math.log(max(0.02, min(0.98, 1.0 - apply_isotonic(p, blocks))))) for p, y in cal_pts)
+        use_blocks = blocks if cal_post < cal_pre else None
+
+        best['ridge'] = best_ridge
+        best['calibration'] = use_blocks
+        best['ridge_gain'] = round(base_val_ll - best_val_ll, 4)
+        best['cal_logloss_pre'] = round(cal_pre / len(cal_s), 4)
+        best['cal_logloss_post'] = round(min(cal_pre, cal_post) / len(cal_s), 4)
         best['tuned_at'] = dt.datetime.now(dt.timezone.utc).date().isoformat()
-        best['logloss'] = round(best_score, 4)
-        best['n'] = len(cache)
+        best['n'] = n
         out[lg] = best
-        print(lg, 'tuned:', best, flush=True)
+        print(lg, f'tuned (train={len(train_s)}, val={len(val_s)}, cal={len(cal_s)}):',
+              {k: best[k] for k in ('half_life', 'club_decay', 'blend_param', 'ridge_gain', 'cal_logloss_pre', 'cal_logloss_post')},
+              'ridge_active=' + str(best_ridge is not None), 'pav_active=' + str(use_blocks is not None), flush=True)
     PARAMS_FILE.write_text(json.dumps(out, indent=2) + '\n')
     return out
 

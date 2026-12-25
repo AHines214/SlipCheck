@@ -238,11 +238,16 @@ function renderLegs(r){
       }
       const extra=[
         md?.confidence?'Data sample: '+confLabel(md.confidence)+' ('+l.games+' games)':'',
+        md?.ci95?'Likely range: '+(100*md.ci95[0]).toFixed(0)+'%–'+(100*md.ci95[1]).toFixed(0)+'%':'',
         l.mean_value!=null?'Avg '+l.mean_value+' '+(l.stat||''):'',
         oppNote(md?.opp,md?.opp_mult,l.side),
         l.mean_attempts!=null?l.mean_attempts+' 3PA/game':''
       ].filter(Boolean).join(' · ');
-      el(card,'p',extra+'.','quiet')
+      el(card,'p',extra+'.','quiet');
+      if(md?.factors?.length){
+        const hd=md.hidden_delta?` (context shift ${md.hidden_delta>=0?'+':''}${(100*md.hidden_delta).toFixed(1)}%)`:'';
+        el(card,'p','Hidden factors: '+md.factors.join(' · ')+hd+'.','quiet');
+      }
     }
   }
 }
@@ -270,8 +275,9 @@ function render(r){
     if(m.history)el(card,'p',m.history);
     if(m.player){
       const p=m.player, md=p.model;
-      const mnote=md?.prob!=null?` · Projected ${(100*md.prob).toFixed(1)}% (${confLabel(md.confidence)}${md.market_prob!=null?`, market ${(100*md.market_prob).toFixed(1)}%, ${md.edge>=0?'+':''}${(100*md.edge).toFixed(1)}% ${md.edge>=0?'higher':'lower'} (${verdictLabel(md.verdict)})`:''}, last 10 games ${(100*md.last10_rate).toFixed(1)}%, ${md.club} ${(100*md.club_rate).toFixed(1)}%${md.opp&&md.opp_mult!==1?`, ${oppNote(md.opp,md.opp_mult,p.side)}`:''})`:'';
+      const mnote=md?.prob!=null?` · Projected ${(100*md.prob).toFixed(1)}% (${confLabel(md.confidence)}${md.ci95?`, range ${(100*md.ci95[0]).toFixed(0)}–${(100*md.ci95[1]).toFixed(0)}%`:''}${md.market_prob!=null?`, market ${(100*md.market_prob).toFixed(1)}%, ${md.edge>=0?'+':''}${(100*md.edge).toFixed(1)}% ${md.edge>=0?'higher':'lower'} (${verdictLabel(md.verdict)})`:''}, last 10 games ${(100*md.last10_rate).toFixed(1)}%, ${md.club} ${(100*md.club_rate).toFixed(1)}%${md.opp&&md.opp_mult!==1?`, ${oppNote(md.opp,md.opp_mult,p.side)}`:''})`:'';
       el(card,'p',capName(p.name)+' · '+p.team+' · Avg '+p.average+' over '+p.games+' games through '+p.last+mnote+'.');
+      if(md?.factors?.length)el(card,'p','Hidden factors: '+md.factors.join(' · ')+(md.hidden_delta?` (context shift ${md.hidden_delta>=0?'+':''}${(100*md.hidden_delta).toFixed(1)}%)`:'')+'.','quiet');
       const logs=details(card,'Player game log');
       logs.ontoggle=async()=>{
         if(!logs.open||logs.dataset.loaded)return;logs.dataset.loaded='true';

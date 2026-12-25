@@ -188,7 +188,8 @@ def combo_summary(m,side,leg_cards,db):
                 except Exception: pass
             pos_row=db.execute("SELECT pos FROM box WHERE lg=? AND pid=? ORDER BY day DESC LIMIT 1",(p['league'],p['id'])).fetchone()
             fit=model.fit_leg(db,p['league'],p['id'],p['field'],p.get('side','yes'),p['threshold']-0.5,p['cutoff'],opponent=opp)
-            md=dict(prob=fit['model_prob'],last10_rate=fit['last10_rate'],club_rate=fit['club_rate'],
+            md=dict(prob=fit['model_prob'],base_prob=fit['base_prob'],hidden_delta=fit['hidden_delta'],
+                ci95=fit['ci95'],factors=fit['factors'],last10_rate=fit['last10_rate'],club_rate=fit['club_rate'],
                 club_n=fit['club_n'],club=fit['club'],opp=fit['opponent'],opp_mult=fit['opp_mult'],
                 w_mean=fit['w_mean'],confidence=fit['confidence'])
             mkt_p=None
