@@ -251,7 +251,7 @@ function renderCombo(combo){
     const realWeak=combo.iffy.filter(x=>x.rate!=null);
     const lowData=combo.iffy.filter(x=>x.rate==null);
     if(realWeak.length){
-      el(box,'h3','Needs attention','c-bad');
+      el(box,'h3','Weak strength','c-bad');
       table(box,['Pick','Status'],realWeak.map(x=>{
         const t=probTier(x.rate);
         return [td=>{el(td,'span',capLegLabel(x.label),t.cls)},td=>{el(td,'span',x.detail.replace(/\bModel\b/g,'Projected').replace(/\braw\b/g,'past 50'),t.cls)}];
