@@ -406,6 +406,10 @@ def _build_warnings(report):
             w.append(f"Key {club} starters out: {names}")
         else:
             w.append(f"Key {club} teammates out: {names} (can shift role/minutes)")
+    my_inj_pen=md.get('my_inj_pen') or 0.0
+    if is_team and my_inj_pen>=2.0:
+        club=md.get('club') or 'Team'
+        w.append(f"Missing starter impact: -{my_inj_pen:.1f} pts applied to {club}'s projection")
     if n<20:
         w.append(f"Small sample: only {n} recorded game{'s' if n!=1 else ''} (<20)")
     return w
@@ -498,7 +502,7 @@ def analyze(db,q):
         if lg_m and t_m and o_m:
             slip_opps.setdefault((lg_m,t_m),o_m)
             slip_opps.setdefault((lg_m,o_m),t_m)
-    outs_cache={}
+    outs_cache={}; impact_cache={}
     def _get_outs(lg_x,club_x):
         if lg_x not in ('NBA','NFL') or not club_x: return []
         ck_o=(lg_x,club_x,cut)
@@ -509,6 +513,20 @@ def analyze(db,q):
             val=[]
         outs_cache[ck_o]=val
         return val
+    def _get_impact(lg_x,club_x):
+        if lg_x not in ('NBA','NFL') or not club_x: return (0.0,[],'')
+        ck_o=(lg_x,club_x,cut)
+        if ck_o in impact_cache: return impact_cache[ck_o]
+        try:
+            val=moneyline.injury_impact(db,lg_x,club_x,cut)
+        except Exception:
+            val=(0.0,[],'')
+        impact_cache[ck_o]=val
+        return val
+    VOLUME_STATS={
+        'pts','reb','ast','triples','fga','pra','pr','pa','ra','fgm','tpa',
+        'targets','recyd','catches','rush','rushyd','passyd','passrush','rushrec',
+    }
     def _attach_meta(report,spec,lg_x=None,club_x=None,opp_x=None):
         md_r=report.get('model') or {}
         lg_u=lg_x or report.get('league')
@@ -593,7 +611,7 @@ def analyze(db,q):
         report=dict(player=name,side=side,line=line,league=lg,stat=label,games=n,source_line=src_line)
         if mkt_p is not None:
             report['market_prob']=mkt_p
-        leg_spec=None; use_club=None; use_opp=None
+        leg_spec=None; use_club=None; use_opp=None; self_out=None
         if active_db:
             pid,resolved_name=find_player_smart(db,lg,name,cut)
             if pid:
@@ -608,15 +626,41 @@ def analyze(db,q):
                     cr=db.execute("SELECT club FROM box WHERE lg=? AND pid=? AND day<? ORDER BY day DESC LIMIT 1",(lg,pid,cut)).fetchone()
                     cur_club=cr[0] if cr else None
                 slip_opp=slip_opps.get((lg,cur_club)) if cur_club else None
-                fit=model.fit_leg(db,lg,pid,col,side,line,cut,opponent=slip_opp,rows=fit_rows)
+                # Score teammate absences for conservative usage boost (or flag if picked player is ruled out!)
+                usage_mult=1.0; boost_outs=[]
+                if lg in ('NBA','NFL') and cur_club:
+                    _,scored_outs,_=_get_impact(lg,cur_club)
+                    my_norm=players.norm(canon)
+                    for o in scored_outs:
+                        if players.norm(o['name'])==my_norm:
+                            self_out=o
+                            break
+                    if not self_out and col in VOLUME_STATS:
+                        if lg=='NBA':
+                            boost_outs=[o for o in scored_outs if o.get('recent') and o.get('penalty_pts',0)>0 and players.norm(o['name'])!=my_norm]
+                            rec_pen=sum(o['penalty_pts'] for o in boost_outs)
+                            if rec_pen>0:
+                                usage_mult=min(1.10,1.0+0.014*rec_pen)
+                        else:
+                            # NFL: only boost usage for non-QB skill/starter teammates (QB out hurts passing volume!)
+                            boost_outs=[o for o in scored_outs if o.get('recent') and o.get('pos') in ('WR','RB','TE') and o.get('penalty_pts',0)>0 and players.norm(o['name'])!=my_norm]
+                            rec_pen=sum(o['penalty_pts'] for o in boost_outs)
+                            if rec_pen>0:
+                                usage_mult=min(1.08,1.0+0.025*rec_pen)
+                fit=model.fit_leg(db,lg,pid,col,side,line,cut,opponent=slip_opp,rows=fit_rows,usage_mult=usage_mult)
                 use_club=fit['club'] or cur_club
                 use_opp=slip_opp or fit['opponent']
                 if fit['model_prob'] is not None:
                     pos_row=db.execute("SELECT pos FROM box WHERE lg=? AND pid=? ORDER BY day DESC LIMIT 1",(lg,pid)).fetchone()
+                    factors=list(fit['factors'] or [])
+                    if usage_mult>1.005 and boost_outs:
+                        bnames=', '.join(f"{o['name']} ({o['status']})" for o in boost_outs[:3])
+                        factors.append(f"Teammate out boost: +{100*(usage_mult-1.0):.1f}% expected usage with {bnames}")
                     md=dict(prob=fit['model_prob'],base_prob=fit['base_prob'],hidden_delta=fit['hidden_delta'],
-                        ci95=fit['ci95'],factors=fit['factors'],two_stage=fit.get('two_stage'),
+                        ci95=fit['ci95'],factors=factors,two_stage=fit.get('two_stage'),
                         last10_rate=fit['last10_rate'],club_rate=fit['club_rate'],
                         club_n=fit['club_n'],club=use_club,opp=use_opp,opp_mult=fit['opp_mult'],
+                        usage_mult=fit.get('usage_mult',1.0),
                         w_mean=fit['w_mean'],confidence=fit['confidence'])
                     if mkt_p is not None:
                         md['edge']=round(fit['model_prob']-mkt_p,4)
@@ -643,6 +687,8 @@ def analyze(db,q):
             if lg=='NBA' and col=='triples' and all(r[2] is not None for r in rows):
                 report['mean_attempts']=round(sum(r[2] for r in rows)/n,2)
         _attach_meta(report,leg_spec,lg,use_club,use_opp)
+        if self_out:
+            report['warnings'].insert(0,f"RULED OUT/DOUBTFUL: {report['player']} is listed as {self_out['status']} — avoid playing this leg.")
         reports.append(report)
     used=[r for r in reports if r.get('historical_rate') is not None]
     team_stats=('moneyline','spread','puck line','run line','game total')

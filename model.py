@@ -829,14 +829,14 @@ def hidden_context(db, lg, club, opponent, cut, stat, side, rows, opp_mult=1.0, 
 
 # ---------- Per-leg statistical model ----------
 
-def fit_leg(db, lg, pid, stat, side, threshold, cut, opponent=None, rows=None, use_opp=True, params=None, use_hidden=True):
+def fit_leg(db, lg, pid, stat, side, threshold, cut, opponent=None, rows=None, use_opp=True, params=None, use_hidden=True, usage_mult=1.0):
     """Return recency/club/opponent + Ridge hidden-variable + PAV-calibrated probability & Wilson 95% CI."""
     if rows is None:
         rows = fetch_rows(db, lg, pid, stat, cut, limit=50)
     n = len(rows)
     if n == 0:
         return dict(games=0, model_prob=None, raw_rate=None, last10_rate=None, opp_mult=1.0,
-                    confidence='none', club=None, ci95=[0.0, 1.0], factors=[], rows=[])
+                    usage_mult=1.0, confidence='none', club=None, ci95=[0.0, 1.0], factors=[], rows=[])
     pr = params or load_params(lg)
     cur_club = rows[0][1]
     half_life = float(pr.get('half_life', 6.0 if lg == 'NFL' else 10.0))
@@ -879,14 +879,18 @@ def fit_leg(db, lg, pid, stat, side, threshold, cut, opponent=None, rows=None, u
     else:
         opp_mult = 1.0
 
+    # Clamp teammate-absence usage multiplier conservatively & apply cleanly alongside opp_mult
+    usage_mult = max(0.85, min(1.12, float(usage_mult if usage_mult is not None else 1.0)))
+    comb_mult = opp_mult * usage_mult
+
     # Parametric distribution probability (strictly over `threshold`)
-    adj_mean = max(0.0, w_mean * opp_mult)
-    adj_var = max(w_var * (opp_mult ** 2), 0.01)
+    adj_mean = max(0.0, w_mean * comb_mult)
+    adj_var = max(w_var * (comb_mult ** 2), 0.01)
     if stat in COUNT_STATS:
         k_floor = int(math.floor(threshold))
         p_param_over = negbin_sf(k_floor, adj_mean, adj_var)
     else:
-        p_param_over = hurdle_over_prob(threshold, [v * opp_mult for v in vals], weights)
+        p_param_over = hurdle_over_prob(threshold, [v * comb_mult for v in vals], weights)
 
     p_param = p_param_over if is_over else (1.0 - p_param_over)
 
@@ -923,7 +927,7 @@ def fit_leg(db, lg, pid, stat, side, threshold, cut, opponent=None, rows=None, u
         w_eff = sum((vl / ld) * w for ld, vl, w in lv_pairs) / lws
         if w_load > 0 and w_eff >= 0:
             unit = 'min' if lg == 'NBA' else 'snaps'
-            two_stage = dict(load=round(w_load, 1), rate=round(w_eff, 3), proj=round(w_load * w_eff * opp_mult, 2), unit=unit)
+            two_stage = dict(load=round(w_load, 1), rate=round(w_eff, 3), proj=round(w_load * w_eff * comb_mult, 2), unit=unit)
 
     conf = 'high' if n >= 30 and eff_n >= 10 else ('medium' if n >= 15 else 'low')
     return dict(
@@ -943,6 +947,7 @@ def fit_leg(db, lg, pid, stat, side, threshold, cut, opponent=None, rows=None, u
         club=cur_club,
         opponent=opponent,
         opp_mult=round(opp_mult, 3),
+        usage_mult=round(usage_mult, 3),
         w_mean=round(adj_mean, 2),
         confidence=conf,
         rows=rows,

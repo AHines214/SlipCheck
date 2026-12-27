@@ -75,6 +75,105 @@ def live_key_outs(db, lg, club, cut):
             out_list.append(dict(name=nm, status=st, key=False))
     return out_list[:5]
 
+
+def injury_impact(db, lg, club, cut):
+    """Return (penalty_pts, scored_outs, note) from live ESPN outs scaled by historical role & recency."""
+    if lg not in ('NBA', 'NFL') or not club:
+        return 0.0, [], ''
+    try:
+        outs = live_key_outs(db, lg, club, cut)
+    except Exception:
+        outs = []
+    if not outs:
+        return 0.0, [], ''
+    cut_d = None
+    try:
+        cut_d = dt.date.fromisoformat(str(cut))
+    except ValueError:
+        pass
+    scored = []
+    raw_total = 0.0
+    parts = []
+    cap = 5.5 if lg == 'NBA' else 6.0
+    for o in outs:
+        nm = o.get('name') or ''
+        st = o.get('status') or 'Out'
+        is_key = bool(o.get('key'))
+        norm_nm = players.norm(nm)
+        if not norm_nm:
+            continue
+        row = None
+        try:
+            for win_days in (180, 730):
+                lo = (cut_d - dt.timedelta(days=win_days)).isoformat() if cut_d else '2024-01-01'
+                row = db.execute(
+                    """SELECT pos, MAX(day), AVG(load), AVG(pts), COUNT(*) FROM box
+                       WHERE lg=? AND lookup=? AND club=? AND day>=? AND day<? AND load IS NOT NULL
+                       GROUP BY pid ORDER BY MAX(day) DESC LIMIT 1""",
+                    (lg, norm_nm, club, lo, str(cut)),
+                ).fetchone()
+                if row:
+                    break
+            if not row:
+                row = db.execute(
+                    """SELECT pos, MAX(day), AVG(load), AVG(pts), COUNT(*) FROM box
+                       WHERE lg=? AND lookup=? AND day<? AND load IS NOT NULL
+                       GROUP BY pid ORDER BY MAX(day) DESC LIMIT 1""",
+                    (lg, norm_nm, str(cut)),
+                ).fetchone()
+        except Exception:
+            row = None
+        pos = (row[0] or '').upper().strip() if row else ''
+        last_day = row[1] if row else None
+        avg_load = float(row[2]) if row and row[2] is not None else 0.0
+        avg_pts = float(row[3]) if row and row[3] is not None else 0.0
+        if last_day and cut_d:
+            try:
+                days_missed = max(0, (cut_d - dt.date.fromisoformat(last_day)).days)
+            except ValueError:
+                days_missed = 999
+        else:
+            days_missed = 999
+        recent = (days_missed <= 30)
+        wt = 1.0 if recent else 0.25
+        st_wt = 0.75 if st == 'Doubtful' else 1.0
+        if lg == 'NBA':
+            if row and avg_load >= 10:
+                if avg_load <= 30.0:
+                    base = (avg_load - 10.0) * 0.11
+                else:
+                    base = 2.2 + min(0.7, (avg_load - 30.0) * 0.04)
+                if avg_pts >= 18.0:
+                    base += min(0.6, (avg_pts - 18.0) * 0.05)
+            else:
+                base = 0.4 if is_key else 0.0
+        else:
+            if pos == 'QB':
+                base = 3.8 if avg_load >= 25 else (2.0 if avg_load >= 10 else 0.5)
+            elif pos in ('WR', 'RB', 'TE', 'DE', 'EDGE', 'CB', 'OT', 'T'):
+                base = max(0.3, min(1.6, 0.9 + (avg_load - 30.0) * 0.018)) if avg_load >= 15 else (0.3 if is_key else 0.0)
+            elif pos in ('OL', 'OG', 'G', 'C', 'DB', 'DL', 'DT', 'LB', 'S'):
+                base = max(0.3, min(1.1, 0.6 + (avg_load - 30.0) * 0.012)) if avg_load >= 15 else (0.25 if is_key else 0.0)
+            elif row and avg_load >= 25:
+                base = 0.4
+            else:
+                base = 0.25 if is_key else 0.0
+        pen = round(base * wt * st_wt, 2)
+        raw_total += pen
+        scored.append(dict(
+            name=nm, status=st, key=is_key,
+            penalty_pts=pen, days_missed=days_missed, recent=recent,
+            pos=pos, avg_load=round(avg_load, 1), avg_pts=round(avg_pts, 1),
+        ))
+        if pen >= 0.15 and len(parts) < 4:
+            tail = '' if recent else ', already missed recent games'
+            parts.append(f'{nm} ({st}, -{pen:.1f} pts{tail})')
+    total_pen = round(min(cap, raw_total), 2)
+    note = ''
+    if total_pen >= 0.1 and parts:
+        note = f"Key players out: {', '.join(parts)} — net {club} adjustment: -{total_pen:.1f} pts"
+    return total_pen, scored, note
+
 MLB_DOME_TEAMS = {'TB', 'TOR', 'HOU', 'TEX', 'AZ', 'MIL', 'MIA', 'SEA'}
 MLB_COORDS = {
     'AZ': (33.445, -112.067), 'ATL': (33.891, -84.468), 'BAL': (39.284, -76.622),
@@ -534,6 +633,16 @@ def analyze_moneyline(db, info, cut, mkt_p=None):
         p0 = max(0.05, min(0.95, tp['w_wr']))
         logit = math.log(p0 / (1.0 - p0))
 
+    my_pen, _, my_note = injury_impact(db, lg, team, cut)
+    opp_pen, _, opp_note = injury_impact(db, lg, opp, cut) if opp else (0.0, [], '')
+    inj_net = opp_pen - my_pen
+    if abs(inj_net) >= 0.1:
+        logit += k_margin * inj_net
+    if my_note:
+        factors.append(my_note)
+    if opp_note:
+        factors.append(opp_note)
+
     p_win = 1.0 / (1.0 + math.exp(-max(-3.5, min(3.5, logit))))
     prob = p_win if side == 'over' else (1.0 - p_win)
     ci95 = model.wilson_ci(tp['hits'], tp['games'])
@@ -544,11 +653,12 @@ def analyze_moneyline(db, info, cut, mkt_p=None):
 
     md = dict(
         prob=round(prob, 4), base_prob=round(prob, 4), hidden_delta=0.0,
-        ci95=ci95, factors=factors[:4],
+        ci95=ci95, factors=factors[:6],
         last10_rate=round(tp['l10_wr'] if side == 'over' else 1.0 - tp['l10_wr'], 4),
         club_rate=round(tp['home_wr'] if is_home == 1.0 else tp['away_wr'], 4),
         club_n=tp['games'], club=team, opp=opp, opp_mult=1.0,
         w_mean=round(tp['w_margin'], 1), confidence=conf,
+        injury_adj=round(inj_net, 2), my_inj_pen=round(my_pen, 2),
     )
     if mkt_p is not None:
         md['edge'] = round(prob - mkt_p, 4)
@@ -683,6 +793,7 @@ def analyze_spread(db, info, cut, mkt_p=None):
     unit = 'pts' if lg in ('NFL', 'NBA') else ('goals' if lg == 'NHL' else 'runs')
     hfa_m = {'NFL': 2.0, 'NBA': 2.6, 'NHL': 0.25, 'MLB': 0.25}[lg]
     factors = []
+    my_pen, opp_pen, inj_net = 0.0, 0.0, 0.0
     if lg in ('NHL', 'MLB'):
         stand = _fetch_standings(lg, int(str(cut)[:4]))
         tp = stand.get(team) or (lg == 'MLB' and _fetch_standings(lg, int(str(cut)[:4]) - 1).get(team))
@@ -718,6 +829,15 @@ def analyze_spread(db, info, cut, mkt_p=None):
                 r_pts = max(-2.5, min(2.5, (0.4 if lg == 'NFL' else 0.7) * rd))
                 exp_m += r_pts
                 factors.append(f'{abs(rd)} {"more" if rd>0 else "fewer"} days of rest than {opp} ({r_pts:+.1f} {unit} impact)')
+        my_pen, _, my_note = injury_impact(db, lg, team, cut)
+        opp_pen, _, opp_note = injury_impact(db, lg, opp, cut) if opp else (0.0, [], '')
+        inj_net = opp_pen - my_pen
+        if abs(inj_net) >= 0.1:
+            exp_m += inj_net
+        if my_note:
+            factors.append(my_note)
+        if opp_note:
+            factors.append(opp_note)
         factors.append(f'Projected margin: {team} by {exp_m:+.1f} {unit}' if exp_m >= 0 else f'Projected margin: {team} trails by {abs(exp_m):.1f} {unit}')
         games, hits, raw_wr, l10_wr = tp['games'], tp['hits'], tp['raw_wr'], tp['l10_wr']
         club_wr = tp['home_wr'] if is_home == 1.0 else tp['away_wr']
@@ -740,11 +860,12 @@ def analyze_spread(db, info, cut, mkt_p=None):
     ci95 = model.wilson_ci(hits, games) if has_cov else [0.3, 0.7]
     md = dict(
         prob=round(prob, 4), base_prob=round(prob, 4), hidden_delta=0.0,
-        ci95=ci95, factors=factors[:4],
+        ci95=ci95, factors=factors[:6],
         last10_rate=round(l10_wr, 4) if has_cov else None,
         club_rate=round(club_wr, 4) if has_cov else None,
         club_n=games, club=team, opp=opp, opp_mult=1.0,
         w_mean=round(exp_m, 2), confidence='high' if games >= 20 else 'medium',
+        injury_adj=round(inj_net, 2), my_inj_pen=round(my_pen, 2),
     )
     if mkt_p is not None:
         md['edge'] = round(prob - mkt_p, 4)
@@ -766,6 +887,7 @@ def analyze_total(db, info, cut, mkt_p=None):
     )
     sigma = {'NFL': 13.0, 'NBA': 19.0, 'NHL': 2.2, 'MLB': 4.2}[lg]
     unit = 'pts' if lg in ('NFL', 'NBA') else ('goals' if lg == 'NHL' else 'runs')
+    tot_pen = 0.0
     if lg in ('NHL', 'MLB'):
         stand = _fetch_standings(lg, int(str(cut)[:4]))
         if not stand.get(team) and lg == 'MLB':
@@ -797,6 +919,17 @@ def analyze_total(db, info, cut, mkt_p=None):
         games, hits, raw_wr = len(all_v), sum(hits_v), sum(hits_v) / len(all_v)
         l10_wr = sum(hits_v[:10]) / min(10, len(hits_v))
         factors = [f'Projected total: {exp_t:.1f} {unit}', f'{team} avg {sum(t_vals)/len(t_vals):.1f} · {opp} avg {sum(o_vals)/len(o_vals):.1f}']
+        my_pen, _, my_note = injury_impact(db, lg, team, cut)
+        opp_pen, _, opp_note = injury_impact(db, lg, opp, cut)
+        tot_pen = 0.35 * (my_pen + opp_pen)
+        if tot_pen >= 0.2:
+            exp_t = max(10.0, exp_t - tot_pen)
+            factors[0] = f'Projected total: {exp_t:.1f} {unit}'
+            factors.append(f'Injuries lower projected total by ~{tot_pen:.1f} {unit}')
+        if my_note:
+            factors.append(my_note)
+        if opp_note:
+            factors.append(opp_note)
 
     p_over = 1.0 - model.norm_cdf((total - exp_t) / sigma)
     prob = max(0.01, min(0.99, p_over if side == 'over' else 1.0 - p_over))
@@ -807,6 +940,7 @@ def analyze_total(db, info, cut, mkt_p=None):
         ci95=ci95, factors=factors, last10_rate=round(l10_wr, 4),
         club_rate=round(raw_wr, 4), club_n=games, club=team, opp=opp, opp_mult=1.0,
         w_mean=round(exp_t, 2), confidence='high' if games >= 16 else 'medium',
+        injury_adj=round(-tot_pen, 2),
     )
     if mkt_p is not None:
         md['edge'] = round(prob - mkt_p, 4)
