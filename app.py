@@ -227,16 +227,19 @@ STATS={
 }
 STAT_RE='|'.join(re.escape(k) for k in sorted(STATS,key=len,reverse=True))
 SIDE_MAP={'over':'over','higher':'over','more':'over','o':'over','under':'under','lower':'under','less':'under','u':'under'}
-LEG_RE=re.compile(rf"^(?:(yes|no)\s*[·•:\-]\s*)?([\w .’'\-]+?)(?:\s*\([A-Z]{{2,4}}\))?\s*[:·•\-]?\s+(?:(over|under|higher|lower|more|less|o|u)\s+(\d{{1,3}}\.5)|(\d{{1,3}})\+)\s+({STAT_RE})(?:\s+(?:full\s+game|game|goblin|demon|taco|standard|promo|discount|discounted|flash\s*sale|alt|\d+(?:\.\d+)?%|[+-]\d{{3,4}}|@\s*\d+\.\d+|\$\d+(?:\.\d+)?))*$",re.I)
+_TRAILING_JUNK_RE=re.compile(r'(?:(?:\s*(?:--+|—|–|−|×|✕|\u2713|\u2714))|(?:\s+x))+\s*$',re.I)
+def _strip_trailing_junk(s):
+    return _TRAILING_JUNK_RE.sub('',s).strip()
+LEG_RE=re.compile(rf"^(?:(yes|no)\s*[·•:\-]\s*)?([\w .’'\-]+?)(?:\s*\([A-Z]{{2,4}}\))?\s*[:·•\-]?\s+(?:(over|under|higher|lower|more|less|o|u)\s+(\d{{1,3}}\.5)|(\d{{1,3}})\+)\s+({STAT_RE})(?:\s+(?:full\s+game|game|goblin|demon|taco|standard|promo|discount|discounted|flash\s*sale|alt|\d+(?:\.\d+)?%|[+-]\d{{3,4}}|@\s*\d+\.\d+|\$\d+(?:\.\d+)?))*(?:(?:\s*(?:--+|—|–|−|×|✕|\u2713|\u2714))|(?:\s+x))*$",re.I)
 MATCHUP_RE=re.compile(r'^[A-Za-z0-9.\s]+?\s+(?:vs\.?|@|at)\s+[A-Za-z0-9.\s]+$',re.I)
-NOISE_RE=re.compile(r'^(?:\d+(?:\.\d+)?%|[+-]\d{3,4}|\$\d+(?:\.\d+)?|[\W_]+|\d{1,2}:\d{2}(?:\s*[ap]m)?|\d+\s+picks?|\d+\s+more\b.*|x\s*combo|combo|sgp|same\s+game|safari|chrome|lte|5g|wifi|done|share|edit|copy|cancel|search|return|filter|more|less|higher|lower|open|settled|cash\s*out|slip|bet\s*slip|your\s+picks?|my\s+picks?|selected\s+picks?|your\s+slip|your\s+combo|lineup|your\s+lineup|power\s+play|flex\s+play|power|flex|goblin|demon|taco|standard|promo|discount|discounted|flash\s*sale|pick\s+more|submit\s+lineup|place\s+lineup|place\s+order|place\s+bet|review\s+order|submit|continue|confirm|buy|clear\s+all|remove\s+all|edit\s+slip|add\s+to\s+slip|max\s+payout.*|potential\s+payout.*|est\.?\s+payout.*|total\s+payout.*|win\s+up\s+to.*|payout.*|to\s+win\s+\$?[\d.,]+|to\s+pay.*|entry.*|less\s*[/|]\s*more|more\s*[/|]\s*less|[a-zA-Z]{1,3})$',re.I)
-SLIP_HEADER_RE=re.compile(r'^(?:[^\w]*)(?:your\s+picks?|my\s+picks?|selected\s+picks?|your\s+slip|your\s+combo|combo\s+picks?|picks?\s+in\s+(?:your\s+)?slip|your\s+bet|bet\s+slip)(?:\s*[\(\[]?\d+[\)\]]?)?\s*[:·•\-–—]?\s*$',re.I)
+NOISE_RE=re.compile(r'^(?:\d+(?:\.\d+)?%|[+-]\d{3,4}|\$[\d,]+(?:\.\d+)?|[\d,]+|\$?[\d.,]+\s+pays\s+\$?[\d.,]+|\d+\s+market\s+combos?|[\W_]+|\d{1,2}:\d{2}(?:\s*[ap]m)?|\d+\s+picks?|\d+\s+more\b.*|x\s*combo|combo|sgp|same\s+game|safari|chrome|lte|5g|wifi|done|share|edit|copy|cancel|search|return|filter|more|less|higher|lower|open|settled|cash\s*out|slip|bet\s*slip|your\s+picks?|my\s+picks?|selected\s+picks?|your\s+slip|your\s+combo|lineup|your\s+lineup|power\s+play|flex\s+play|power|flex|goblin|demon|taco|standard|promo|discount|discounted|flash\s*sale|pick\s+more|submit\s+lineup|place\s+lineup|place\s+order|place\s+bet|review\s+order|submit|continue|confirm|buy|clear\s+all|remove\s+all|edit\s+slip|add\s+to\s+slip|max\s+payout.*|potential\s+payout.*|est\.?\s+payout.*|total\s+payout.*|win\s+up\s+to.*|payout.*|to\s+win\s+\$?[\d.,]+|to\s+pay.*|entry.*|less\s*[/|]\s*more|more\s*[/|]\s*less|[a-zA-Z]{1,3})$',re.I)
+SLIP_HEADER_RE=re.compile(r'^(?:[^\w]*)(?:your\s+picks?|my\s+picks?|selected\s+picks?|your\s+slip|your\s+combo|combo\s+picks?|picks?\s+in\s+(?:your\s+)?slip|your\s+bet|bet\s+slip)(?:\s*(?:clear\s+all|remove\s+all|edit|[\(\[]?\d+[\)\]]?))*\s*[:·•\-–—]?\s*$',re.I)
 TEAM_POS_RE=re.compile(r'^[A-Z]{2,4}\s*[-–—]\s*[A-Z]{1,3}(?:\s*[·•\-–—]\s*.*)?$')
 LOOKS_LIKE_LEG=re.compile(r'(?:\d+\.5|\d+\+|\b(?:over|under|higher|lower)\b|\bmore\b(?!\s+[a-z]?$))',re.I)
 
 def _is_pick_like(s):
     """True if a single line looks like a real prop/ML/spread/total selection."""
-    t=s.strip()
+    t=_strip_trailing_junk(s.strip())
     if not t or NOISE_RE.fullmatch(t): return False
     if LEG_RE.fullmatch(re.sub(r'\s+',' ',t)): return True
     if re.search(r'\b(?:to\s+win|moneyline|money\s+line|ml)\b',t,re.I) and moneyline.parse_team_leg(t): return True
@@ -284,7 +287,7 @@ def normalize_lines(raw):
     raw=_slice_kalshi_picks(raw)
     pre=[]; ctx=None
     for s in raw.splitlines():
-        s=re.sub(r'^(?:[\u2022•\-\*]+\s*|\d+[.)]\s+|pick:\s*)','',s.strip(),flags=re.I)
+        s=_strip_trailing_junk(re.sub(r'^(?:[\u2022•\-\*]+\s*|\d+[.)]\s+|pick:\s*)','',s.strip(),flags=re.I))
         if not s: continue
         if TEAM_POS_RE.fullmatch(s): continue
         if re.search(r'\b(?:to\s+win|moneyline|money\s+line|ml)\b',s,re.I) and moneyline.parse_team_leg(s):
@@ -335,7 +338,7 @@ def parse_market_prob(line):
     return None
 
 def parse(line):
-    s=re.sub(r'\s+',' ',line.strip())
+    s=_strip_trailing_junk(re.sub(r'\s+',' ',line.strip()))
     m=LEG_RE.fullmatch(s)
     if not m: raise ValueError('Could not recognize that line. Try "Player over 219.5 pass yards", "Player: 200+ passing yards", or "Player more 2.5 threes".')
     prefix,player,side,threshold,count,stat=m.groups()
@@ -848,7 +851,7 @@ def clean_ocr(text):
     side_word_re=re.compile(r'^(over|under|higher|lower|more|less)$',re.I)
     lines=[]; ctx=None
     for raw in text.splitlines():
-        s=raw.strip().strip('.,;:')
+        s=_strip_trailing_junk(raw.strip().strip('.,;:'))
         if not s: continue
         if TEAM_POS_RE.fullmatch(s): continue
         if side_word_re.fullmatch(s):

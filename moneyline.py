@@ -290,7 +290,7 @@ EXTRA_NICK = {
     ('NFL', 'LAR'): ['la rams', 'rams'],
     ('NFL', 'LAC'): ['la chargers', 'chargers'],
     ('NFL', 'LV'): ['lv raiders', 'raiders'],
-    ('NFL', 'NO'): ['no saints', 'saints'],
+    ('NFL', 'NO'): ['no saints', 'saints', 'nola', 'nola saints'],
     # NHL nicknames & disambiguation
     ('NHL', 'TOR'): ['maple leafs', 'leafs', 'tor maple leafs'],
     ('NHL', 'COL'): ['avs', 'avalanche'],

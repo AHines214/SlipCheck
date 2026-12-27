@@ -376,6 +376,23 @@ footer{padding:30px 0 46px;border-top:1px solid rgba(255,255,255,.12)}
   .leg-right{width:100%;justify-content:flex-start}
   .leg-pct{font-size:20px}
   .snap-pill{font-size:12px;padding:5px 10px}
+  .combo-top table,.group-card table,.warnings-card table{
+    table-layout:auto;width:100%;white-space:normal;
+    overflow-wrap:break-word;word-break:normal;font-size:13px;
+  }
+  .combo-top th,.combo-top td,.group-card th,.group-card td,.warnings-card th,.warnings-card td{
+    padding:8px 6px;vertical-align:top;
+  }
+  .combo-top th:first-child,.combo-top td:first-child,
+  .group-card th:first-child,.group-card td:first-child,
+  .warnings-card th:first-child,.warnings-card td:first-child{
+    text-align:left;padding-left:0;
+  }
+  .combo-top th:last-child,.combo-top td:last-child,
+  .group-card th:last-child,.group-card td:last-child,
+  .warnings-card th:last-child,.warnings-card td:last-child{
+    text-align:right;padding-right:0;
+  }
   .tabs button{padding:7px 10px}
   .quiet{font-size:13px}
 }
