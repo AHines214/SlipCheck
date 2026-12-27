@@ -114,23 +114,126 @@ function capLegLabel(label){
   if(!m)return label;
   return (m[1]?m[1][0].toUpperCase()+m[1].slice(1).toLowerCase()+' · ':'')+capName(m[2])+m[3];
 }
+const NFL_CODES={
+  'Arizona Cardinals':'ARI','Atlanta Falcons':'ATL','Baltimore Ravens':'BAL','Buffalo Bills':'BUF',
+  'Carolina Panthers':'CAR','Chicago Bears':'CHI','Cincinnati Bengals':'CIN','Cleveland Browns':'CLE',
+  'Dallas Cowboys':'DAL','Denver Broncos':'DEN','Detroit Lions':'DET','Green Bay Packers':'GB',
+  'Houston Texans':'HOU','Indianapolis Colts':'IND','Jacksonville Jaguars':'JAX','Kansas City Chiefs':'KC',
+  'Las Vegas Raiders':'LV','Los Angeles Chargers':'LAC','Los Angeles Rams':'LAR','Miami Dolphins':'MIA',
+  'Minnesota Vikings':'MIN','New England Patriots':'NE','New Orleans Saints':'NO','New York Giants':'NYG',
+  'New York Jets':'NYJ','Philadelphia Eagles':'PHI','Pittsburgh Steelers':'PIT','San Francisco 49ers':'SF',
+  'Seattle Seahawks':'SEA','Tampa Bay Buccaneers':'TB','Tennessee Titans':'TEN','Washington Commanders':'WAS',
+};
+const NFL_CODE_RE=new RegExp('\\b('+Object.keys(NFL_CODES).sort((a,b)=>b.length-a.length).map(k=>k.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|')+')\\b','gi');
+const NFL_CODE_MAP_LOW=Object.fromEntries(Object.entries(NFL_CODES).map(([k,v])=>[k.toLowerCase(),v]));
+function abbrevNflTeams(text){
+  if(!text)return text;
+  let s=text.replace(NFL_CODE_RE,m=>NFL_CODE_MAP_LOW[m.toLowerCase()]||m);
+  // Also tidy partial OCR strings like "MIN Vikings to win" -> "MIN to win"
+  s=s.replace(/\b(ARI|ATL|BAL|BUF|CAR|CHI|CIN|CLE|DAL|DEN|DET|GB|HOU|IND|JAX|KC|LV|LAC|LAR|MIA|MIN|NE|NO|NYG|NYJ|PHI|PIT|SF|SEA|TB|TEN|WAS)\s+(?:Cardinals|Falcons|Ravens|Bills|Panthers|Bears|Bengals|Browns|Cowboys|Broncos|Lions|Packers|Texans|Colts|Jaguars|Chiefs|Raiders|Chargers|Rams|Dolphins|Vikings|Patriots|Saints|Giants|Jets|Eagles|Steelers|49ers|Seahawks|Buccaneers|Titans|Commanders)\b/gi,(_,c)=>c.toUpperCase());
+  return s;
+}
+const COMPACT_STATS={
+  'points':'Pts','pts':'Pts','rebounds':'Reb','reb':'Reb','assists':'Ast','ast':'Ast',
+  'made threes':'3PM','threes':'3PM','3pm':'3PM','3-pt attempts':'3PA','3pa':'3PA',
+  'steals':'Stl','blocks':'Blk','steals+blocks':'Stl+Blk','stocks':'Stl+Blk',
+  'turnovers':'TO','offensive rebounds':'OReb','defensive rebounds':'DReb','minutes':'Min',
+  'fg attempts':'FGA','fg made':'FGM','ft attempts':'FTA','ft made':'FTM','fouls':'PF',
+  'plus/minus':'+/-','double-double':'DD','triple-double':'TD',
+  'pts+reb+ast':'PRA','pts+reb':'P+R','pts+ast':'P+A','reb+ast':'R+A',
+  'pass yards':'Pass Yds','passyd':'Pass Yds','rush yards':'Rush Yds','rushyd':'Rush Yds',
+  'receiving yards':'Rec Yds','recyd':'Rec Yds','pass + rush yards':'Pass+Rush Yds',
+  'rush + rec yards':'Rush+Rec Yds','pass tds':'Pass TD','rush tds':'Rush TD',
+  'receiving tds':'Rec TD','total tds':'Total TD','anytime td':'Anytime TD',
+  'receptions':'Rec','pass attempts':'Pass Att','rush attempts':'Rush Att','targets':'Tgt',
+  'completions':'Comp','interceptions thrown':'INT','sacks':'Sacks','def_sacks':'Sacks',
+  'sacks taken':'Sacks Taken','tackles':'Tkl','solo tackles':'Solo Tkl',
+  'tackles for loss':'TFL','def interceptions':'Def INT','passes defended':'PD',
+  'qb hits':'QB Hits','forced fumbles':'FF','fumbles lost':'Fum',
+  'field goals made':'FGM','extra points made':'XP','kicking points':'Kick Pts',
+  'longest rush':'Long Rush','longest reception':'Long Rec','longest fg':'Long FG',
+  'offensive snaps':'Off Snaps','defensive snaps':'Def Snaps',
+  'passing 1st downs':'Pass 1st','rushing 1st downs':'Rush 1st','receiving 1st downs':'Rec 1st',
+  'shots on goal':'SOG','goals':'Goals','saves':'Saves','power play points':'PP Pts',
+  'strikeouts':'K','hits':'Hits','home runs':'HR','total bases':'TB','rbi':'RBI',
+};
+function shortStatLabel(stat,col){
+  const k=(stat||'').toLowerCase().trim();
+  if(COMPACT_STATS[k])return COMPACT_STATS[k];
+  const ck=(col||'').toLowerCase().trim();
+  if(COMPACT_STATS[ck])return COMPACT_STATS[ck];
+  return fmtStatTitle(stat||'');
+}
+function statNoun(stat){
+  const k=(stat||'').toLowerCase().trim();
+  const map={
+    'made threes':'3-pointers','3-pt attempts':'3-point attempts',
+    'pts+reb+ast':'points + rebounds + assists','pts+reb':'points + rebounds',
+    'pts+ast':'points + assists','reb+ast':'rebounds + assists',
+    'pass yards':'passing yards','rush yards':'rushing yards','receiving yards':'receiving yards',
+    'pass tds':'passing TDs','rush tds':'rushing TDs','receiving tds':'receiving TDs',
+    'anytime td':'touchdowns','total tds':'total TDs',
+    'def interceptions':'interceptions','fg attempts':'field goal attempts',
+  };
+  return map[k]||k||'this stat';
+}
+function confWord(c){
+  return c==='high'?'reliable sample':(c==='medium'?'moderate sample':'small sample');
+}
 function confLabel(c){
   return c==='high'?'solid data':(c==='medium'?'moderate data':'limited data');
 }
 function verdictLabel(v){
   return v==='value'?'good value':(v==='fade'?'overpriced':'fair price');
 }
+function liftPlain(lift){
+  if(lift==null||!isFinite(lift))return '';
+  const diff=Math.round((lift-1)*100);
+  if(lift>=1.01)return `${lift.toFixed(2)}× boost ≈ ~${diff}% more likely to hit together than separate picks`;
+  if(lift<=0.99)return `${lift.toFixed(2)}× drag ≈ ~${Math.abs(diff)}% less likely because picks pull against each other`;
+  return `${lift.toFixed(2)}× neutral — about the same as separate picks`;
+}
+function liftShort(lift){
+  if(lift==null||!isFinite(lift))return '—';
+  const diff=Math.round((lift-1)*100);
+  if(lift>=1.01)return `${lift.toFixed(2)}× (+${diff}% boost)`;
+  if(lift<=0.99)return `${lift.toFixed(2)}× (${diff}% drag)`;
+  return `${lift.toFixed(2)}× (neutral)`;
+}
 function corrLabel(r){
   const mag=Math.abs(r), str=mag>=0.40?'Strong':(mag>=0.25?'Moderate':'Mild');
   const dir=r>=0?'hit together':'trade off';
   return `${str} · ${dir} (${r>=0?'+':''}${r.toFixed(2)})`;
 }
-function oppNote(opp,mult,side){
-  if(!opp||mult===1)return '';
+function oppNote(opp,mult,side,stat){
+  if(!opp||mult==null||mult===1)return '';
   const pct=Math.abs((mult-1)*100).toFixed(1);
+  if(parseFloat(pct)<0.1)return '';
   const more=mult>1;
   const helps=(side==='over'||side==='yes')?more:!more;
-  return `Matchup vs ${opp}: allows ${more?'+':'-'}${pct}% ${more?'more':'less'} (${helps?'helps this pick':'hurts this pick'})`;
+  const noun=statNoun(stat);
+  return `${opp} gives up ${pct}% ${more?'more':'fewer'} ${noun} to this position than an average team (${helps?'better spot':'tougher spot'})`;
+}
+function laymanFactor(raw){
+  if(!raw)return '';
+  let s=String(raw).trim();
+  // Convert shorthand team strength jargon into plain English
+  s=s.replace(/SOS-adj(?:usted)?\s+rating\s*([+\-]?\d+(?:\.\d+)?)\s*vs\s*([+\-]?\d+(?:\.\d+)?)/i,(_,a,b)=>{
+    const va=parseFloat(a), vb=parseFloat(b);
+    return `Strength vs schedule: this team scores ~${Math.abs(va).toFixed(1)} pts/g ${va>=0?'above':'below'} average, opponent is ~${Math.abs(vb).toFixed(1)} pts/g ${vb>=0?'above':'below'} average`;
+  });
+  s=s.replace(/^Schedule-adjusted strength:\s*/i,'Strength vs schedule: ');
+  s=s.replace(/\bH2H\s+vs\s+([A-Z]{2,3}):\s*(\d+)[-–](\d+)/i,(_,opp,w,l)=>`Recent head-to-head vs ${opp}: ${w} win${w==='1'?'':'s'}, ${l} loss${l==='1'?'':'es'}`);
+  s=s.replace(/\bopp\s+allows\s+([+\-]?)(\d+(?:\.\d+)?)%/i,(_,sg,p)=>`opponent gives up ${p}% ${sg==='-'?'less':'more'} than average`);
+  s=s.replace(/\bHigh-scoring env\b/i,'Fast, high-scoring game expected');
+  s=s.replace(/\bLow-scoring grind\b/i,'Lower-scoring, slower game expected');
+  s=s.replace(/\s*\(usage vacuum\)/i,' (could open up extra touches/minutes)');
+  s=s.replace(/\bBack-to-back\b/i,'Playing on a back-to-back');
+  s=s.replace(/\b(\d+)h timezone shift\b/i,'$1-hour time-zone change');
+  return s;
+}
+function formatOutList(list){
+  return (list||[]).map(p=>`${p.name} (${p.status}${p.key?' · starter':''})`).join(', ');
 }
 function probTier(p){
   if(p==null)return {cls:'c-info',card:'tier-mid',label:'LIMITED DATA'};
@@ -140,9 +243,12 @@ function probTier(p){
 }
 function shortLegTitle(l){
   const teamKinds=['moneyline','spread','puck line','run line','game total'];
-  if(teamKinds.includes(l.stat))return l.player;
+  if(teamKinds.includes(l.stat)){
+    return l.league==='NFL'?abbrevNflTeams(l.player):l.player;
+  }
   const sideCap=l.side?l.side[0].toUpperCase()+l.side.slice(1).toLowerCase():'';
-  return `${capName(l.player)} ${sideCap} ${l.line}`;
+  const statTag=shortStatLabel(l.stat,l.col);
+  return `${capName(l.player)} ${sideCap} ${l.line}${statTag?' '+statTag:''}`;
 }
 function fmtStatTitle(s){
   if(!s)return '';
@@ -225,6 +331,45 @@ function renderSnapshot(r){
     addBtn.title='Merge another screenshot into this slip';
   }
 }
+function renderWarnings(r){
+  const legs=r.legs||[];
+  if(!legs.length)return;
+  const flagged=[];
+  let totalFlags=0;
+  legs.forEach((l,idx)=>{
+    const ws=Array.isArray(l.warnings)?l.warnings.filter(Boolean):[];
+    if(ws.length){
+      totalFlags+=ws.length;
+      const p=l.model?.prob??l.historical_rate??null;
+      flagged.push({idx,title:shortLegTitle(l),p,tier:probTier(p),warnings:ws});
+    }
+  });
+  if(!flagged.length){
+    const clean=el(out,'article','','warnings-card warnings-clean');
+    el(clean,'span','✓ No major red flags across these picks.');
+    return;
+  }
+  const hasBad=flagged.some(x=>x.p!=null&&x.p<0.45);
+  const card=el(out,'article','','warnings-card '+(hasBad?'tier-bad':'tier-mid'));
+  const d=el(card,'details');
+  const sum=el(d,'summary');
+  const titleWrap=el(sum,'span','','warn-title');
+  el(titleWrap,'span',`Warnings (${flagged.length})`,hasBad?'c-bad':'c-mid');
+  el(titleWrap,'span',`${totalFlags} flag${totalFlags===1?'':'s'}`,'badge '+(hasBad?'c-bad':'c-mid'));
+  el(sum,'span','Tap to view data-backed risks & jump to pick','warn-hint');
+  const list=el(d,'div','','warn-list');
+  for(const item of flagged){
+    const box=el(list,'div','','warn-item');
+    const jump=button(box,'',()=>{
+      const target=document.getElementById('leg-'+item.idx);
+      if(target)target.scrollIntoView({behavior:'smooth',block:'center'});
+    },'warn-jump');
+    el(jump,'span',item.title+(item.p!=null?' · '+(100*item.p).toFixed(0)+'%':''),item.tier.cls);
+    el(jump,'span',item.tier.label,'badge '+item.tier.cls);
+    const ul=el(box,'ul','','warn-bullets');
+    for(const w of item.warnings)el(ul,'li',w);
+  }
+}
 function renderCombo(combo){
   if(!combo)return;
   const box=el(out,'article','','combo-top');
@@ -247,6 +392,10 @@ function renderCombo(combo){
   if(combo.ask_price!=null)cells.push(['Current '+combo.side.toUpperCase()+' ask','$'+combo.ask_price.toFixed(4)]);
   if(!cells.length)cells.push(['Slip summary','Not enough player data']);
   for(const [name,value] of cells){const tile=el(grid,'div');el(tile,'span',name);el(tile,'strong',value)}
+  if(sim?.correlated_prob!=null||sim?.corr_lift!=null){
+    const liftMsg=sim?.corr_lift!=null&&sim.used_legs>1?` Same-game boost: ${liftPlain(sim.corr_lift)}.`:'';
+    el(box,'p',`Correlated odds adjust for picks in the same game moving together instead of treating every pick as separate.${liftMsg}`,'combo-note');
+  }
   if(combo.iffy?.length){
     const realWeak=combo.iffy.filter(x=>x.rate!=null);
     const lowData=combo.iffy.filter(x=>x.rate==null);
@@ -268,75 +417,72 @@ function renderCombo(combo){
   const notes=[];
   if(combo.unsupported?.length)notes.push('Not in stats: '+combo.unsupported.map(capLegLabel).join('; '));
   if(notes.length)el(box,'p',notes.join(' · ')+'.','quiet');
-  if(sim?.groups?.length||sim?.top_pairs?.length){
-    const topP=sim.groups?.length?Math.min(...sim.groups.map(g=>g.correlated_prob)):sim.correlated_prob;
-    const ct=probTier(topP);
+  if(sim?.groups?.length){
+    for(const g of sim.groups){
+      const gt=probTier(g.correlated_prob);
+      const gc=el(out,'article','','group-card '+gt.card);
+      const gh=el(gc,'div','','group-head');
+      const gTitleWrap=el(gh,'div');
+      const titleTxt=(g.matchup||g.label||'Same-game group')+(g.legs?` · ${g.legs} legs`:'');
+      el(gTitleWrap,'h3',g.lg==='NFL'?abbrevNflTeams(titleTxt):titleTxt,gt.cls);
+      if(g.lg)el(gTitleWrap,'div',`${g.lg} correlated cluster · independent of other games`,'group-sub');
+      el(gh,'span',gt.label,'badge '+gt.cls);
+
+      const gGrid=el(gc,'div','','cards');
+      const gTiles=[
+        ['Correlated chance',pct(g.correlated_prob)+oneIn(g.correlated_prob),gt.cls],
+        ['If separate',pct(g.independent_prob),''],
+        ['Same-game link',liftShort(g.lift),g.lift>=1.08?'c-good':(g.lift<=0.92?'c-mid':'')],
+      ];
+      for(const [k,v,cls] of gTiles){const t=el(gGrid,'div');el(t,'span',k);el(t,'strong',v,cls)}
+      if(g.lift!=null)el(gc,'p',`In this game, ${liftPlain(g.lift)}.`,'snap-summary');
+
+      if(g.leg_labels?.length){
+        el(gc,'div','','quiet').textContent='Picks in this game:';
+        const glWrap=el(gc,'div','','group-legs');
+        for(const lbl of g.leg_labels){
+          const txt=g.lg==='NFL'?abbrevNflTeams(capLegLabel(lbl)):capLegLabel(lbl);
+          el(glWrap,'span',txt,'group-leg-chip');
+        }
+      }
+      const keyOuts=g.key_outs||{};
+      const outTeams=Object.entries(keyOuts).filter(([,arr])=>Array.isArray(arr)&&arr.length);
+      if(outTeams.length){
+        const ob=el(gc,'div','','group-outs');
+        el(ob,'strong','Key starters out: ');
+        const parts=outTeams.map(([club,arr])=>`${club}: ${formatOutList(arr)}`);
+        el(ob,'span',parts.join(' · '));
+      }
+      if(g.pairs?.length){
+        const ph=el(gc,'div','','corr-head');
+        el(ph,'h3','How picks in this game move together');
+        const key=el(ph,'div','','corr-key');
+        el(key,'span','+ Hit together','c-good');
+        el(key,'span','·','quiet');
+        el(key,'span','− Trade off','c-mid');
+        table(gc,['Picks','Trend'],g.pairs.map(x=>{
+          const pairTxt=x.pair.split(' ↔ ').map(s=>g.lg==='NFL'?abbrevNflTeams(capLegLabel(s)):capLegLabel(s)).join(' ↔ ');
+          return [pairTxt,td=>{el(td,'span',corrLabel(x.corr),x.corr>=0?'c-good':'c-mid')}];
+        }));
+      }
+    }
+    if(sim.groups.length>1){
+      el(out,'p','Each game card above is independent of the others — outcomes in one game do not affect another.','groups-note');
+    }
+  }else if(sim?.top_pairs?.length){
+    const ct=probTier(sim.correlated_prob);
     const cbox=el(out,'article','',ct.card);
-    if(sim.groups?.length){
-      const hdr=el(cbox,'h3','Correlated groups',ct.cls);
-      el(hdr,'span',ct.label,'badge '+ct.cls);
-      const gs=sim.groups.slice().sort((a,b)=>a.correlated_prob-b.correlated_prob);
-      const gWeak=gs.filter(g=>g.correlated_prob<0.45);
-      const gMid=gs.filter(g=>g.correlated_prob>=0.45&&g.correlated_prob<0.65);
-      const gStrong=gs.filter(g=>g.correlated_prob>=0.65).slice().reverse();
-      const fmtG=arr=>arr.slice(0,2).map(g=>`${capLegLabel(g.label)} (${pct(g.correlated_prob)})`).join(', ')+(arr.length>2?` +${arr.length-2} more`:'');
-      const why=[];
-      if(topP<0.45){
-        if(gWeak.length)why.push(`Weak because ${fmtG(gWeak)} ${gWeak.length===1?'is':'are'} unlikely to hit together.`);
-        else why.push(`Weak overall — hard for every leg in the group to clear at once.`);
-      }else if(topP<0.65){
-        if(gMid.length)why.push(`Toss-up because ${fmtG(gMid)} ${gMid.length===1?'sits':'sit'} near a coin flip when paired together.`);
-        else why.push(`Toss-up overall — mixed chances across your same-game stacks.`);
-      }else{
-        if(gStrong.length)why.push(`Strong because ${fmtG(gStrong)} regularly hit${gStrong.length===1?'s':''} together.`);
-        else why.push(`Strong overall — correlated stacks hold up well.`);
-      }
-      const lifts=gs.filter(g=>g.lift!=null);
-      if(lifts.length){
-        const bestL=lifts.reduce((a,b)=>b.lift>a.lift?b:a);
-        const worstL=lifts.reduce((a,b)=>b.lift<a.lift?b:a);
-        if(bestL.lift>=1.08)why.push(`${capLegLabel(bestL.label)} gets a ${bestL.lift.toFixed(2)}× same-game boost.`);
-        if(worstL.lift<=0.92)why.push(`${capLegLabel(worstL.label)} fights itself (${worstL.lift.toFixed(2)}× drag).`);
-      }
-      el(cbox,'p',why.join(' '),'snap-summary');
-      table(cbox,['Group','Correlated chance','vs. Separate','Signal'],sim.groups.map(g=>{
-        const gt=probTier(g.correlated_prob);
-        return [capLegLabel(g.label),td=>{el(td,'span',pct(g.correlated_prob)+oneIn(g.correlated_prob),gt.cls)},pct(g.independent_prob)+(g.lift?' ('+g.lift.toFixed(2)+'×)':''),td=>{el(td,'span',gt.label,'badge '+gt.cls)}];
-      }))
-    }
-    if(sim.top_pairs?.length){
-      const ph=el(cbox,'div','','corr-head');
-      el(ph,'h3','How these picks move together');
-      const key=el(ph,'div','','corr-key');
-      el(key,'span','+ Hit together','c-good');
-      el(key,'span','·','quiet');
-      el(key,'span','− Trade off','c-mid');
-      // Build real model-based description from the actual correlated pairs
-      const pos=sim.top_pairs.filter(x=>x.corr>0).sort((a,b)=>b.corr-a.corr);
-      const neg=sim.top_pairs.filter(x=>x.corr<0).sort((a,b)=>a.corr-b.corr);
-      const fmtP=x=>`${x.pair.split(' ↔ ').map(capLegLabel).join(' ↔ ')} (${x.corr>=0?'+':''}${x.corr.toFixed(2)})`;
-      const desc=[];
-      if(pos.length){
-        const p0=pos[0], mag=Math.abs(p0.corr);
-        const word=mag>=0.40?'strong':(mag>=0.25?'moderate':'mild');
-        const basis=p0.source.includes('data')?`backed by ${p0.source.replace('data (','').replace('g) + prior',' shared games')} + sport trends`:'based on sport trends';
-        desc.push(`Strongest link: ${fmtP(p0)} — a ${word} positive tie (${basis}) that helps both legs cash together.`);
-      }
-      if(neg.length){
-        const n0=neg[0], mag=Math.abs(n0.corr);
-        const word=mag>=0.40?'strong':(mag>=0.25?'moderate':'mild');
-        desc.push(`Biggest clash: ${fmtP(n0)} — a ${word} trade-off where one hitting makes the other harder.`);
-      }
-      if(pos.length&&!neg.length)desc.push(`Overall correlation is healthy (${pos.length} pair${pos.length===1?'':'s'} moving together, no clashes).`);
-      else if(neg.length&&!pos.length)desc.push(`Overall correlation works against this slip (${neg.length} opposing pair${neg.length===1?'':'s'}).`);
-      else if(pos.length&&neg.length)desc.push(`Mixed correlation: ${pos.length} pair${pos.length===1?'':'s'} boost odds while ${neg.length} pull against each other.`);
-      el(cbox,'p',desc.join(' '),'snap-summary');
-      table(cbox,['Picks','Trend','Based on'],sim.top_pairs.map(x=>[
-        x.pair.split(' ↔ ').map(capLegLabel).join(' ↔ '),
-        td=>{el(td,'span',corrLabel(x.corr),x.corr>=0?'c-good':'c-mid')},
-        x.source.replace('data (','past ').replace('g) + prior',' games').replace('domain prior','sport trend')
-      ]))
-    }
+    const ph=el(cbox,'div','','corr-head');
+    el(ph,'h3','How these picks move together');
+    const key=el(ph,'div','','corr-key');
+    el(key,'span','+ Hit together','c-good');
+    el(key,'span','·','quiet');
+    el(key,'span','− Trade off','c-mid');
+    table(cbox,['Picks','Trend','Based on'],sim.top_pairs.map(x=>[
+      x.pair.split(' ↔ ').map(capLegLabel).join(' ↔ '),
+      td=>{el(td,'span',corrLabel(x.corr),x.corr>=0?'c-good':'c-mid')},
+      x.source.replace('data (','past ').replace('g) + prior',' games').replace('domain prior','sport trend')
+    ]));
   }
 }
 function legReason(l,refP,isTeam){
@@ -354,8 +500,8 @@ function legReason(l,refP,isTeam){
       cues.push(`hit ${hrPct}% of past ${l.games} games`);
     }
   }else if(isTeam&&l.mean_value!=null){
-    if(l.stat==='game total')cues.push(`model projects ${l.mean_value} total vs ${l.line}`);
-    else cues.push(`model projects ${l.mean_value>=0?'+':''}${l.mean_value} margin`);
+    if(l.stat==='game total')cues.push(`projected game total is ${l.mean_value} vs ${l.line}`);
+    else cues.push(`projected win margin is ${l.mean_value>=0?'by ~'+l.mean_value:'trailing by ~'+Math.abs(l.mean_value)} pts`);
   }else{
     cues.push(`projected chance is ${(100*refP).toFixed(1)}%`);
   }
@@ -363,21 +509,87 @@ function legReason(l,refP,isTeam){
     const pctD=Math.abs((md.opp_mult-1)*100).toFixed(1);
     const more=md.opp_mult>1;
     const helps=(l.side==='over'||l.side==='yes')?more:!more;
-    if(parseFloat(pctD)>=2)cues.push(`${md.opp} allows ${more?'+':'-'}${pctD}% (${helps?'helps':'hurts'} this pick)`);
+    if(parseFloat(pctD)>=2)cues.push(`${md.opp} allows ${pctD}% ${more?'more':'fewer'} ${statNoun(l.stat)} than average (${helps?'better spot':'tougher spot'})`);
   }
   if(md?.edge!=null&&Math.abs(md.edge)>=0.03){
     const ePct=Math.abs(100*md.edge).toFixed(1);
     cues.push(md.edge>0?`${ePct}% above market price`:`${ePct}% below market price`);
   }
   const f0=md?.factors?.[0];
-  if(f0&&cues.length<3&&!f0.toLowerCase().startsWith('projected '))cues.push(f0);
-  if(l.games<20)cues.push(`small sample (${l.games}g)`);
+  if(f0&&cues.length<3&&!f0.toLowerCase().startsWith('projected '))cues.push(laymanFactor(f0));
+  if(l.games<20)cues.push(`small sample (${l.games} games)`);
   const lead=refP<0.45?'Weak because':(refP<0.65?'Toss-up because':'Strong because');
   return `${lead} ${cues.join('; ')}.`;
+}
+function renderThingsToConsider(card,l,isTeam){
+  const md=l.model||{};
+  const items=[];
+  const outs=[];
+  if(Array.isArray(l.team_out)&&l.team_out.length){
+    outs.push(`${md.club||'Team'} out: ${formatOutList(l.team_out)}`);
+  }
+  if(Array.isArray(l.opp_out)&&l.opp_out.length){
+    outs.push(`${md.opp||'Opponent'} out: ${formatOutList(l.opp_out)}`);
+  }
+  const sampleParts=[];
+  if(l.games!=null){
+    const confStr=md.confidence?` (${confWord(md.confidence)})`:'';
+    sampleParts.push(`Based on ${l.games} past game${l.games===1?'':'s'}${confStr}`);
+  }
+  if(md.ci95)sampleParts.push(`Typical hit-rate range: ${(100*md.ci95[0]).toFixed(0)}%–${(100*md.ci95[1]).toFixed(0)}%`);
+  if(l.mean_value!=null){
+    if(l.stat==='game total'){
+      sampleParts.push(`Projected total: ~${l.mean_value}`);
+    }else if(isTeam){
+      const teamCode=md.club||'';
+      const u=l.league==='NHL'?'goals':(l.league==='MLB'?'runs':'pts');
+      sampleParts.push(l.mean_value>=0
+        ?`Projected win margin: ${teamCode?teamCode+' ':''}by ~${l.mean_value} ${u}`
+        :`Projected win margin: ${teamCode?teamCode+' ':''}trails by ~${Math.abs(l.mean_value)} ${u}`);
+    }else{
+      sampleParts.push(`Average: ${l.mean_value} ${statNoun(l.stat)} per game`);
+    }
+  }
+  if(sampleParts.length)items.push({text:sampleParts.join('. ')+'.',cls:''});
+
+  const oNote=oppNote(md.opp,md.opp_mult,l.side,l.stat);
+  if(oNote)items.push({text:oNote+'.',cls:''});
+
+  if(l.mean_attempts!=null)items.push({text:`Takes about ${l.mean_attempts} 3-point attempts per game.`,cls:''});
+
+  if(md.two_stage){
+    const ts=md.two_stage;
+    const per=ts.unit==='min'?'min':'snap';
+    const statUnit=shortStatLabel(l.stat,l.col).toLowerCase();
+    items.push({text:`Role estimate: ~${ts.load} ${ts.unit}/game × ${ts.rate} ${statUnit}/${per} ≈ ${ts.proj} ${statUnit}.`,cls:''});
+  }
+  if(Array.isArray(md.factors)){
+    for(const f of md.factors){
+      const clean=laymanFactor(f);
+      if(clean)items.push({text:clean+(clean.endsWith('.')?'':'.'),cls:''});
+    }
+  }
+  if(md.hidden_delta){
+    const shift=(100*md.hidden_delta).toFixed(1);
+    const sign=md.hidden_delta>=0?'+':'−';
+    items.push({text:`Game context adjustment (rest, venue, weather, role trend): ${sign}${Math.abs(parseFloat(shift))}%.`,cls:'consider-muted'});
+  }
+  if(!outs.length&&!items.length)return;
+  const box=el(card,'details','','consider-box');
+  const sum=el(box,'summary');
+  el(sum,'span','Things to consider');
+  const metaParts=[];
+  if(outs.length)metaParts.push('Injuries listed');
+  metaParts.push(`${outs.length+items.length} note${outs.length+items.length===1?'':'s'}`);
+  el(sum,'span',metaParts.join(' · '),'consider-meta');
+  const ul=el(box,'ul','','consider-list');
+  for(const o of outs)el(ul,'li',o,'out-item');
+  for(const it of items)el(ul,'li',it.text,it.cls);
 }
 function renderLegs(r){
   out.replaceChildren();msg.textContent=r.summary;
   renderSnapshot(r);
+  renderWarnings(r);
   renderCombo(r.combo);
   const teamKinds=['moneyline','spread','puck line','run line','game total'];
   (r.legs||[]).forEach((l,idx)=>{
@@ -444,23 +656,8 @@ function renderLegs(r){
       for(const [k,v,cls] of items){
         const tile=el(grid,'div');el(tile,'span',k);el(tile,'strong',v,cls)
       }
-      const extra=[
-        md?.confidence?'Data sample: '+confLabel(md.confidence)+' ('+l.games+' games)':'',
-        md?.ci95?'Likely range: '+(100*md.ci95[0]).toFixed(0)+'%–'+(100*md.ci95[1]).toFixed(0)+'%':'',
-        l.mean_value!=null?(l.stat==='game total'?'Proj. total '+l.mean_value:(['moneyline','spread','puck line','run line'].includes(l.stat)?'Proj. margin '+(l.mean_value>=0?'+':'')+l.mean_value:'Avg '+l.mean_value+' '+(l.stat||''))):'',
-        oppNote(md?.opp,md?.opp_mult,l.side),
-        l.mean_attempts!=null?l.mean_attempts+' 3PA/game':''
-      ].filter(Boolean).join(' · ');
-      el(card,'p',extra+'.','quiet');
-      if(md?.two_stage){
-        const ts=md.two_stage;
-        el(card,'p',`Role projection: ~${ts.load} ${ts.unit} × ${ts.rate}/${ts.unit==='min'?'min':'snap'} ≈ ${ts.proj} ${l.stat||''}.`,'quiet');
-      }
-      if(md?.factors?.length){
-        const hd=md.hidden_delta?` (context shift ${md.hidden_delta>=0?'+':''}${(100*md.hidden_delta).toFixed(1)}%)`:'';
-        el(card,'p','Hidden factors: '+md.factors.join(' · ')+hd+'.','quiet');
-      }
     }
+    renderThingsToConsider(card,l,isTeam);
   });
 }
 function render(r){
@@ -487,9 +684,15 @@ function render(r){
     if(m.history)el(card,'p',m.history);
     if(m.player){
       const p=m.player, md=p.model;
-      const mnote=md?.prob!=null?` · Projected ${(100*md.prob).toFixed(1)}% (${confLabel(md.confidence)}${md.ci95?`, range ${(100*md.ci95[0]).toFixed(0)}–${(100*md.ci95[1]).toFixed(0)}%`:''}${md.market_prob!=null?`, market ${(100*md.market_prob).toFixed(1)}%, ${md.edge>=0?'+':''}${(100*md.edge).toFixed(1)}% ${md.edge>=0?'higher':'lower'} (${verdictLabel(md.verdict)})`:''}, last 10 games ${(100*md.last10_rate).toFixed(1)}%, ${md.club} ${(100*md.club_rate).toFixed(1)}%${md.opp&&md.opp_mult!==1?`, ${oppNote(md.opp,md.opp_mult,p.side)}`:''})`:'';
+      const mnote=md?.prob!=null?` · Projected ${(100*md.prob).toFixed(1)}% (${confLabel(md.confidence)}${md.ci95?`, range ${(100*md.ci95[0]).toFixed(0)}–${(100*md.ci95[1]).toFixed(0)}%`:''}${md.market_prob!=null?`, market ${(100*md.market_prob).toFixed(1)}%, ${md.edge>=0?'+':''}${(100*md.edge).toFixed(1)}% ${md.edge>=0?'higher':'lower'} (${verdictLabel(md.verdict)})`:''}, last 10 games ${(100*md.last10_rate).toFixed(1)}%, ${md.club} ${(100*md.club_rate).toFixed(1)}%${md.opp&&md.opp_mult!==1?`, ${oppNote(md.opp,md.opp_mult,p.side,p.field)}`:''})`:'';
       el(card,'p',capName(p.name)+' · '+p.team+' · Avg '+p.average+' over '+p.games+' games through '+p.last+mnote+'.');
-      if(md?.factors?.length)el(card,'p','Hidden factors: '+md.factors.join(' · ')+(md.hidden_delta?` (context shift ${md.hidden_delta>=0?'+':''}${(100*md.hidden_delta).toFixed(1)}%)`:'')+'.','quiet');
+      if(md?.factors?.length){
+        const cbox=el(card,'details','','consider-box');
+        el(el(cbox,'summary'),'span','Things to consider');
+        const ul=el(cbox,'ul','','consider-list');
+        for(const f of md.factors)el(ul,'li',laymanFactor(f));
+        if(md.hidden_delta)el(ul,'li',`Game context adjustment: ${md.hidden_delta>=0?'+':'−'}${Math.abs(100*md.hidden_delta).toFixed(1)}%.`,'consider-muted');
+      }
       const logs=details(card,'Player game log');
       logs.ontoggle=async()=>{
         if(!logs.open||logs.dataset.loaded)return;logs.dataset.loaded='true';

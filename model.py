@@ -1075,6 +1075,9 @@ def simulate_combo(db, leg_specs, side='yes', allowed_misses=0, n_sims=4000, see
     for i in range(k):
         for j in range(i + 1, k):
             a, b = usable[i], usable[j]
+            # Never correlate a leg with a duplicate of itself!
+            if (a.get('pid'), a.get('stat'), a.get('side'), a.get('threshold')) == (b.get('pid'), b.get('stat'), b.get('side'), b.get('threshold')):
+                continue
             same_lg = (a.get('lg') == b.get('lg'))
             same_player = bool(a.get('pid') and b.get('pid') and a['pid'] == b['pid'])
             same_game = bool(same_lg and a.get('game') and b.get('game') and a['game'] == b['game'])
@@ -1163,19 +1166,43 @@ def simulate_combo(db, leg_specs, side='yes', allowed_misses=0, n_sims=4000, see
             blended_prob=round(0.5 * corr_prob + 0.5 * m_corr_p, 5),
         )
 
-    # Compute multi-leg correlated group chances (same-player & same-team clusters of 2+ legs)
+    # Build mutually independent correlated clusters via connected components (no overlapping duplicate groups!)
     groups = []
     if k >= 2:
-        def eval_subset(idxs, label):
-            sub_k = len(idxs)
-            sub_p = [probs[i] for i in idxs]
+        adj = defaultdict(set)
+        for i in range(k):
+            for j in range(i + 1, k):
+                if abs(R[i][j]) >= 0.08:
+                    adj[i].add(j)
+                    adj[j].add(i)
+        visited = set()
+        for start in range(k):
+            if start in visited or not adj[start]:
+                continue
+            stack = [start]
+            comp = []
+            while stack:
+                u = stack.pop()
+                if u in visited:
+                    continue
+                visited.add(u)
+                comp.append(u)
+                for v in adj[u]:
+                    if v not in visited:
+                        stack.append(v)
+            comp.sort()
+            if len(comp) < 2:
+                continue
+            sub_k = len(comp)
+            sub_p = [probs[i] for i in comp]
             sub_indep = math.prod(sub_p)
-            sub_R = [[R[a][b] for b in idxs] for a in idxs]
+            sub_R = [[R[a][b] for b in comp] for a in comp]
             sub_L = cholesky_safe(sub_R)
             sub_z = [norm_ppf(p) for p in sub_p]
-            rng_s = random.Random(seed + sum(idxs))
+            rng_s = random.Random(seed + sum(comp))
             s_hits = 0
-            for _ in range(min(n_sims, 4000)):
+            n_g = min(n_sims, 4000)
+            for _ in range(n_g):
                 g = [rng_s.gauss(0.0, 1.0) for _ in range(sub_k)]
                 ok = True
                 for a in range(sub_k):
@@ -1188,32 +1215,47 @@ def simulate_combo(db, leg_specs, side='yes', allowed_misses=0, n_sims=4000, see
                         break
                 if ok:
                     s_hits += 1
-            sub_corr = s_hits / min(n_sims, 4000)
+            sub_corr = s_hits / n_g
+            # Clean matchup label (e.g. "DAL vs PHX" instead of overlapping "DAL stack" + "PHX stack"!)
+            games_in = sorted({usable[i].get('game') for i in comp if usable[i].get('game')})
+            clubs_in = sorted({usable[i].get('club') for i in comp if usable[i].get('club')})
+            if len(games_in) == 1 and '|' in games_in[0]:
+                t1, t2 = games_in[0].split('|', 1)
+                title = f'{t1} vs {t2}'
+            elif len(clubs_in) == 1:
+                title = f'{clubs_in[0]}'
+            else:
+                title = ' & '.join(clubs_in[:2])
+            comp_set = set(comp)
+            comp_labels = [usable[i]['label'] for i in comp]
+            comp_pairs = []
+            for a_i in range(len(comp)):
+                for b_i in range(a_i + 1, len(comp)):
+                    u, v = comp[a_i], comp[b_i]
+                    if abs(R[u][v]) >= 0.12:
+                        comp_pairs.append(dict(
+                            pair=f"{usable[u]['label']} ↔ {usable[v]['label']}",
+                            corr=round(R[u][v], 2),
+                        ))
+            comp_pairs.sort(key=lambda x: abs(x['corr']), reverse=True)
+            # Collect any team key_outs attached to specs in this game cluster
+            outs_map = {}
+            for i in comp:
+                for tc, olist in (usable[i].get('outs_map') or {}).items():
+                    if olist and tc not in outs_map:
+                        outs_map[tc] = olist
             groups.append(dict(
-                label=label,
+                label=f'{title} ({sub_k} legs)',
+                matchup=title,
+                lg=usable[comp[0]].get('lg'),
                 legs=sub_k,
+                leg_labels=comp_labels,
                 correlated_prob=round(sub_corr, 4),
                 independent_prob=round(sub_indep, 4),
                 lift=round(sub_corr / sub_indep, 2) if sub_indep > 1e-6 else None,
+                pairs=comp_pairs[:6],
+                key_outs=outs_map,
             ))
-
-        by_pid = defaultdict(list)
-        by_team = defaultdict(list)
-        for i, l in enumerate(usable):
-            if l.get('pid'):
-                by_pid[(l['pid'], l.get('club') or '')].append(i)
-            if l.get('club') and l.get('game'):
-                by_team[(l['club'], l['game'])].append(i)
-        seen_sets = set()
-        for (pid, club), idxs in by_pid.items():
-            if len(idxs) >= 2 and tuple(idxs) not in seen_sets:
-                seen_sets.add(tuple(idxs))
-                nm = usable[idxs[0]]['label'].split(' over ')[0].split(' under ')[0].split(' — ')[0]
-                eval_subset(idxs, f'{nm} ({len(idxs)} legs)')
-        for (club, game), idxs in by_team.items():
-            if len(idxs) >= 2 and tuple(idxs) not in seen_sets:
-                seen_sets.add(tuple(idxs))
-                eval_subset(idxs, f'{club} stack ({len(idxs)} legs)')
         groups.sort(key=lambda g: g['legs'], reverse=True)
 
     # Expected misses (analytical, exact under marginals)

@@ -367,6 +367,49 @@ def prior_for(db,lg,col,name,cut):
     if not pid: return []
     return [(d,load,None,val) for d,load,val in players.prior_stat(db,lg,resolved,col,cut)]
 
+def _build_warnings(report):
+    """Hard-data-backed plain-English warnings citing exact numbers for a leg report."""
+    w=[]
+    md=report.get('model') or {}
+    mp=md.get('prob')
+    hr=report.get('historical_rate')
+    l10=md.get('last10_rate')
+    edge=md.get('edge')
+    n=report.get('games') or 0
+    hits=report.get('hits')
+    is_team=report.get('stat') in ('moneyline','spread','puck line','run line','game total')
+    if mp is not None and mp<0.45:
+        w.append(f"Low projected hit chance: {100*mp:.1f}% (under 45%)")
+    if hr is not None and n>0 and hr<0.50:
+        if hits is not None and report.get('side')!='no':
+            w.append(f"Low past hit rate: hit only {hits}/{n} games ({100*hr:.1f}%)")
+        else:
+            w.append(f"Low past hit rate: {100*hr:.1f}% over {n} games")
+    if l10 is not None and hr is not None and (l10-hr)<=-0.15:
+        drop=(hr-l10)*100
+        w.append(f"Cooling off recently: {100*l10:.1f}% over last 10 vs {100*hr:.1f}% overall ({drop:.1f} pts lower)")
+    mkt=report.get('market_prob')
+    if edge is not None and edge<=-0.03:
+        if mkt is not None and mp is not None:
+            w.append(f"Overpriced vs market: price implies {100*mkt:.1f}%, model gives {100*mp:.1f}% ({100*edge:+.1f} pts)")
+        else:
+            w.append(f"Overpriced vs market: {100*edge:+.1f} pts edge")
+    if mp is not None and hr is not None and abs(mp-hr)>=0.18:
+        diff=(mp-hr)*100
+        dir_txt='above' if diff>0 else 'below'
+        w.append(f"Big gap vs past results: model {100*mp:.1f}% is {abs(diff):.1f} pts {dir_txt} past hit rate ({100*hr:.1f}%)")
+    key_outs=[o for o in (report.get('team_out') or []) if o.get('key')]
+    if key_outs:
+        club=md.get('club') or 'Team'
+        names=', '.join(f"{o['name']} ({o['status']})" for o in key_outs[:4])
+        if is_team:
+            w.append(f"Key {club} starters out: {names}")
+        else:
+            w.append(f"Key {club} teammates out: {names} (can shift role/minutes)")
+    if n<20:
+        w.append(f"Small sample: only {n} recorded game{'s' if n!=1 else ''} (<20)")
+    return w
+
 def analyze(db,q):
     try:
         if not isinstance(q,dict) or not isinstance(q.get('text'),str): raise ValueError('Supply ticket text.')
@@ -377,39 +420,129 @@ def analyze(db,q):
         lines=normalize_lines(raw)
         if not 1<=len(lines)<=30: raise ValueError('Enter 1 to 30 selections.')
         if q.get('confirmed') is not True: raise ValueError('Confirm all selections, game date and rules first.')
-        items=[]; legs=[]; skipped=[]
+        raw_items=[]; skipped=[]
         for s in lines:
             try:
                 p=(*parse(s),parse_market_prob(s))
-                legs.append(p)
-                items.append(('prop',p,s))
+                raw_items.append(('prop',p,s))
             except ValueError:
                 ml=moneyline.parse_team_leg(s)
-                if ml: items.append(('ml',(ml,parse_market_prob(s)),s)); continue
+                if ml: raw_items.append(('ml',(ml,parse_market_prob(s)),s)); continue
                 sp=moneyline.parse_spread_leg(s)
-                if sp: items.append(('sp',(sp,parse_market_prob(s)),s)); continue
+                if sp: raw_items.append(('sp',(sp,parse_market_prob(s)),s)); continue
                 tot=moneyline.parse_total_leg(s)
-                if tot: items.append(('tot',(tot,parse_market_prob(s)),s)); continue
+                if tot: raw_items.append(('tot',(tot,parse_market_prob(s)),s)); continue
                 st=s.strip()
                 if LOOKS_LIKE_LEG.search(st): skipped.append(st)
-        if not items:
+        if not raw_items:
             detail=(': '+', '.join(skipped)) if skipped else ''
             raise ValueError('No supported legs found'+detail+'.')
     except ValueError as e: return dict(status='needs_details',summary=str(e))
-    reports=[]; joint=None; specs=[]
     active_db=players.active(db)
+    # Deduplicate overlapping/repeated legs while preserving first-seen order & merging market_prob/opponent
+    items=[]; legs=[]; seen_idx={}
+    def _canon_key(kind,payload):
+        if kind=='ml':
+            ml,_=payload
+            return ('ml',ml['league'],ml['team'],ml['side'])
+        if kind=='sp':
+            sp,_=payload
+            return ('sp',sp['league'],sp['team'],sp['spread'])
+        if kind=='tot':
+            tot,_=payload
+            return ('tot',tot['league'],tuple(sorted([tot['team'],tot['opp']])),tot['side'],tot['total'])
+        name,side,line,lg,col,label,mkt_p=payload
+        ident=None
+        if active_db and lg in ('NBA','NFL'):
+            pid,_=find_player_smart(db,lg,name,cut)
+            if pid: ident=f'pid:{pid}'
+        if not ident:
+            ident=f'nm:{players.norm(name) or name.casefold()}'
+        return ('prop',lg,ident,col,side,line)
+    for kind,payload,src_line in raw_items:
+        ck=_canon_key(kind,payload)
+        if ck in seen_idx:
+            idx=seen_idx[ck]
+            ek,ep,es=items[idx]
+            if kind in ('ml','sp','tot'):
+                new_d,new_mp=payload
+                old_d,old_mp=ep
+                if kind in ('ml','sp') and not old_d.get('opponent') and new_d.get('opponent'):
+                    old_d=dict(old_d,opponent=new_d['opponent'])
+                if old_mp is None and new_mp is not None:
+                    items[idx]=(ek,(old_d,new_mp),src_line)
+                elif old_d is not ep[0]:
+                    items[idx]=(ek,(old_d,old_mp),es)
+            else:
+                old_p=ep
+                if old_p[6] is None and payload[6] is not None:
+                    items[idx]=(ek,(*old_p[:6],payload[6]),src_line)
+            continue
+        seen_idx[ck]=len(items)
+        items.append((kind,payload,src_line))
+        if kind=='prop': legs.append(payload)
+    # Build slip_opps FIRST from all ML/spread/total legs so props always match the slip's opponent
+    slip_opps={}
+    for kind,payload,_ in items:
+        if kind=='ml':
+            ml,_=payload
+            lg_m,t_m,o_m=ml.get('league'),ml.get('team'),ml.get('opponent')
+        elif kind=='sp':
+            sp,_=payload
+            lg_m,t_m,o_m=sp.get('league'),sp.get('team'),sp.get('opponent')
+        elif kind=='tot':
+            tot,_=payload
+            lg_m,t_m,o_m=tot.get('league'),tot.get('team'),tot.get('opp')
+        else:
+            continue
+        if lg_m and t_m and o_m:
+            slip_opps.setdefault((lg_m,t_m),o_m)
+            slip_opps.setdefault((lg_m,o_m),t_m)
+    outs_cache={}
+    def _get_outs(lg_x,club_x):
+        if lg_x not in ('NBA','NFL') or not club_x: return []
+        ck_o=(lg_x,club_x,cut)
+        if ck_o in outs_cache: return outs_cache[ck_o]
+        try:
+            val=moneyline.live_key_outs(db,lg_x,club_x,cut) or []
+        except Exception:
+            val=[]
+        outs_cache[ck_o]=val
+        return val
+    def _attach_meta(report,spec,lg_x=None,club_x=None,opp_x=None):
+        md_r=report.get('model') or {}
+        lg_u=lg_x or report.get('league')
+        c_u=club_x or md_r.get('club')
+        o_u=opp_x or md_r.get('opp')
+        t_out=_get_outs(lg_u,c_u)
+        o_out=_get_outs(lg_u,o_u)
+        report['team_out']=t_out
+        report['opp_out']=o_out
+        report['warnings']=_build_warnings(report)
+        if spec is not None:
+            om={}
+            if c_u and t_out: om[c_u]=t_out
+            if o_u and o_out: om[o_u]=o_out
+            if om: spec['outs_map']=om
+    reports=[]; joint=None; specs=[]
     for kind,payload,src_line in items:
         if kind=='ml':
             ml,mkt_p=payload
+            if not ml.get('opponent') and slip_opps.get((ml.get('league'),ml.get('team'))):
+                ml=dict(ml,opponent=slip_opps[(ml['league'],ml['team'])])
             report,spec=moneyline.analyze_moneyline(db,ml,cut,mkt_p=mkt_p)
             report['source_line']=src_line
+            _attach_meta(report,spec,ml.get('league'),ml.get('team'),ml.get('opponent'))
             reports.append(report)
             if spec: specs.append(spec)
             continue
         if kind=='sp':
             sp,mkt_p=payload
+            if not sp.get('opponent') and slip_opps.get((sp.get('league'),sp.get('team'))):
+                sp=dict(sp,opponent=slip_opps[(sp['league'],sp['team'])])
             report,spec=moneyline.analyze_spread(db,sp,cut,mkt_p=mkt_p)
             report['source_line']=src_line
+            _attach_meta(report,spec,sp.get('league'),sp.get('team'),sp.get('opponent'))
             reports.append(report)
             if spec: specs.append(spec)
             continue
@@ -417,6 +550,7 @@ def analyze(db,q):
             tot,mkt_p=payload
             report,spec=moneyline.analyze_total(db,tot,cut,mkt_p=mkt_p)
             report['source_line']=src_line
+            _attach_meta(report,spec,tot.get('league'),tot.get('team'),tot.get('opp'))
             reports.append(report)
             if spec: specs.append(spec)
             continue
@@ -434,6 +568,7 @@ def analyze(db,q):
                 spec['market_prob']=mkt_p
                 specs.append(spec)
             report['source_line']=src_line
+            _attach_meta(report,spec)
             reports.append(report)
             continue
         rows=prior_for(db,lg,col,name,cut)
@@ -451,12 +586,14 @@ def analyze(db,q):
                     spec['market_prob']=mkt_p
                     specs.append(spec)
                 report['source_line']=src_line
+                _attach_meta(report,spec)
                 reports.append(report)
                 continue
         n=len(rows)
         report=dict(player=name,side=side,line=line,league=lg,stat=label,games=n,source_line=src_line)
         if mkt_p is not None:
             report['market_prob']=mkt_p
+        leg_spec=None; use_club=None; use_opp=None
         if active_db:
             pid,resolved_name=find_player_smart(db,lg,name,cut)
             if pid:
@@ -465,25 +602,32 @@ def analyze(db,q):
                 report['player']=canon
                 report['pid']=pid
                 report['col']=col
-                fit=model.fit_leg(db,lg,pid,col,side,line,cut)
+                fit_rows=model.fetch_rows(db,lg,pid,col,cut,limit=50)
+                cur_club=fit_rows[0][1] if fit_rows else None
+                if not cur_club:
+                    cr=db.execute("SELECT club FROM box WHERE lg=? AND pid=? AND day<? ORDER BY day DESC LIMIT 1",(lg,pid,cut)).fetchone()
+                    cur_club=cr[0] if cr else None
+                slip_opp=slip_opps.get((lg,cur_club)) if cur_club else None
+                fit=model.fit_leg(db,lg,pid,col,side,line,cut,opponent=slip_opp,rows=fit_rows)
+                use_club=fit['club'] or cur_club
+                use_opp=slip_opp or fit['opponent']
                 if fit['model_prob'] is not None:
                     pos_row=db.execute("SELECT pos FROM box WHERE lg=? AND pid=? ORDER BY day DESC LIMIT 1",(lg,pid)).fetchone()
                     md=dict(prob=fit['model_prob'],base_prob=fit['base_prob'],hidden_delta=fit['hidden_delta'],
                         ci95=fit['ci95'],factors=fit['factors'],two_stage=fit.get('two_stage'),
                         last10_rate=fit['last10_rate'],club_rate=fit['club_rate'],
-                        club_n=fit['club_n'],club=fit['club'],opp=fit['opponent'],opp_mult=fit['opp_mult'],
+                        club_n=fit['club_n'],club=use_club,opp=use_opp,opp_mult=fit['opp_mult'],
                         w_mean=fit['w_mean'],confidence=fit['confidence'])
                     if mkt_p is not None:
                         md['edge']=round(fit['model_prob']-mkt_p,4)
                         md['verdict']='value' if md['edge']>=0.03 else ('fade' if md['edge']<=-0.03 else 'fair')
                     report['model']=md
-                    game_tag=''
-                    if fit['club'] and fit['opponent']:
-                        game_tag='|'.join(sorted([fit['club'],fit['opponent']]))
-                    specs.append(dict(label=f'{canon} {side} {line} {label}',lg=lg,pid=pid,stat=col,side=side,
-                        threshold=line,cut=cut,club=fit['club'],game=game_tag,
+                    game_tag='|'.join(sorted([use_club,use_opp])) if (use_club and use_opp) else ''
+                    leg_spec=dict(label=f'{canon} {side} {line} {label}',lg=lg,pid=pid,stat=col,side=side,
+                        threshold=line,cut=cut,club=use_club,game=game_tag,
                         pos=(pos_row[0] if pos_row else ''),model_prob=fit['model_prob'],
-                        market_prob=mkt_p,rows=fit['rows']))
+                        market_prob=mkt_p,rows=fit['rows'])
+                    specs.append(leg_spec)
         if n>=20:
             by_day={d:(k>line if side=='over' else k<line) for d,_,_,k in rows}
             hits=sum(by_day.values())
@@ -498,6 +642,7 @@ def analyze(db,q):
                 mean_value=round(sum(r[3] for r in rows)/n,2))
             if lg=='NBA' and col=='triples' and all(r[2] is not None for r in rows):
                 report['mean_attempts']=round(sum(r[2] for r in rows)/n,2)
+        _attach_meta(report,leg_spec,lg,use_club,use_opp)
         reports.append(report)
     used=[r for r in reports if r.get('historical_rate') is not None]
     team_stats=('moneyline','spread','puck line','run line','game total')
@@ -611,7 +756,13 @@ def clean_ocr(text):
             out.append(s)
         elif name_re.match(s):
             pending=s
-    return '\n'.join(out) if out else text.strip()
+    seen_ocr=set(); dedup_out=[]
+    for line_o in out:
+        k_o=re.sub(r'\s+',' ',line_o.strip()).casefold()
+        if k_o in seen_ocr: continue
+        seen_ocr.add(k_o)
+        dedup_out.append(line_o)
+    return '\n'.join(dedup_out) if dedup_out else text.strip()
 
 def ocr(data):
     import tempfile

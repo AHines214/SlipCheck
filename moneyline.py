@@ -13,6 +13,67 @@ import players
 UA = {'User-Agent': 'Mozilla/5.0'}
 _STAND_CACHE = {}
 _MLB_WX_CACHE = {}
+_INJ_CACHE = {}
+
+
+def live_key_outs(db, lg, club, cut):
+    """Return list of named key starters/rotation players listed Out/Doubtful/IR from live ESPN feed."""
+    if lg not in ('NBA', 'NFL') or not club:
+        return []
+    now = time.monotonic()
+    hit = _INJ_CACHE.get(lg)
+    if not hit or now - hit[0] >= 900:
+        mapping = {}
+        try:
+            sport = 'basketball/nba' if lg == 'NBA' else 'football/nfl'
+            req = urllib.request.Request(
+                f'https://site.api.espn.com/apis/site/v2/sports/{sport}/injuries', headers=UA
+            )
+            with urllib.request.urlopen(req, timeout=6) as r:
+                data = json.loads(r.read(25_000_000))
+            tmap = TEAMS_DATA.get(lg, {})
+            for tr in data.get('injuries', []):
+                code = tmap.get(tr.get('displayName'))
+                if not code:
+                    continue
+                outs = []
+                for it in tr.get('injuries', []):
+                    st = it.get('status') or ''
+                    if st in ('Out', 'Doubtful', 'Injured Reserve'):
+                        nm = (it.get('athlete') or {}).get('displayName')
+                        if nm:
+                            outs.append((nm, st))
+                if outs:
+                    mapping[code] = outs
+        except Exception:
+            pass
+        _INJ_CACHE[lg] = (now, mapping)
+        hit = _INJ_CACHE[lg]
+    raw_outs = hit[1].get(club, [])
+    if not raw_outs:
+        return []
+    # Cross-check against team's top-load recent players so we flag meaningful starters/rotation guys
+    top_names = set()
+    try:
+        rows = db.execute(
+            """SELECT name, AVG(load) AS al FROM box
+               WHERE lg=? AND club=? AND day<? AND load IS NOT NULL
+               GROUP BY pid ORDER BY al DESC LIMIT ?""",
+            (lg, club, str(cut), 9 if lg == 'NBA' else 22),
+        ).fetchall()
+        top_names = {players.norm(r[0]) for r in rows if r[0]}
+    except Exception:
+        pass
+    out_list = []
+    for nm, st in raw_outs:
+        is_key = players.norm(nm) in top_names if top_names else True
+        if is_key:
+            out_list.append(dict(name=nm, status=st, key=True))
+    # If none matched top load (e.g. long-term IR like Kyrie), still return up to 3 notable Outs
+    if not out_list and raw_outs:
+        for nm, st in raw_outs[:3]:
+            out_list.append(dict(name=nm, status=st, key=False))
+    return out_list[:5]
 
 MLB_DOME_TEAMS = {'TB', 'TOR', 'HOU', 'TEX', 'AZ', 'MIL', 'MIA', 'SEA'}
 MLB_COORDS = {
@@ -206,7 +267,8 @@ def parse_team_leg(line):
     s = re.sub(r'\s+', ' ', line.strip())
     low = s.lower()
     # Must look like a moneyline/winner pick (don't swallow player props!)
-    if re.search(r"\b(?:over|under|higher|lower|more|less|yards?|yds?|tds?|touchdowns?|threes|3pm|3ptm|3pt|3pa|3's|3s|triples|fga|fgm|fta|ftm|tov|turnovers?|orebs?|drebs?|steals?|blocks?|stocks|fouls?|double|triple|minutes?|mins?|snaps?|scrimmage|completions?|interceptions?|ints?|sacks?|tackles?|tfl|pbu|qb\s*hits|fumbles?|field\s*goals?|extra\s*points?|pat|xp|kicking|rebounds?|rebs?|assists?|asts?|shots?|sog|saves|goals?|hits?|home\s*runs?|rbi|total\s*bases|singles?|doubles?|at\s*bats|pitches|batters?\s*faced|quality\s*start|strikeouts?|k's|outs?|pim|toi|longest|attempts?|carries|receptions?|catches|targets?|pra)\b", low):
+    # Must look like a moneyline/winner pick (don't swallow player props — guard MIN team abbrev vs "minutes"!)
+    if re.search(r"\b(?:over|under|higher|lower|more|less|yards?|yds?|tds?|touchdowns?|threes|3pm|3ptm|3pt|3pa|3's|3s|triples|fga|fgm|fta|ftm|tov|turnovers?|orebs?|drebs?|steals?|blocks?|stocks|fouls?|double|triple|\d+\s*(?:minutes?|mins?)|minutes|snaps?|scrimmage|completions?|interceptions?|ints?|sacks?|tackles?|tfl|pbu|qb\s*hits|fumbles?|field\s*goals?|extra\s*points?|pat|xp|kicking|rebounds?|rebs?|assists?|asts?|shots?|sog|saves|goals?|hits?|home\s*runs?|rbi|total\s*bases|singles?|doubles?|at\s*bats|pitches|batters?\s*faced|quality\s*start|strikeouts?|k's|outs?|pim|toi|longest|attempts?|carries|receptions?|catches|targets?|pra)\b", low):
         return None
     has_win_word = bool(re.search(r'\b(?:to\s+win|wins?|ml|moneyline|money\s+line)\b', low))
     prefix_no = bool(re.match(r'^no\s*[·•:\-]\s*', s, re.I))
@@ -446,18 +508,18 @@ def analyze_moneyline(db, info, cut, mkt_p=None):
         wr_gap = tp['w_wr'] - op['w_wr']
         logit += k_margin * margin_gap + 1.1 * wr_gap
         if abs(margin_gap) >= 1.5:
-            factors.append(f'SOS-adj rating {srs.get(team,0.0):+.1f} vs {srs.get(opp,0.0):+.1f}')
+            factors.append(f'Schedule-adjusted strength: {team} plays {srs.get(team,0.0):+.1f} pts/g vs {opp} {srs.get(opp,0.0):+.1f} pts/g (relative to an average team)')
         # Home/away adjustment
         if is_home == 1.0:
-            logit += hfa; factors.append('Home field/court')
+            logit += hfa; factors.append('Playing at home')
         elif is_home == 0.0:
-            logit -= hfa; factors.append(f'Road game at {opp}')
+            logit -= hfa; factors.append(f'Playing on the road at {opp}')
         # Rest advantage
         if tp['rest'] is not None and op['rest'] is not None:
             r_diff = tp['rest'] - op['rest']
             if abs(r_diff) >= 2:
                 logit += max(-0.25, min(0.25, 0.06 * r_diff))
-                factors.append(f'Rest edge: {r_diff:+d}d')
+                factors.append(f'{abs(r_diff)} {"more" if r_diff>0 else "fewer"} days of rest than {opp}')
         # Head-to-head shrunk gently
         h2h = db.execute(
             """SELECT away, home, away_pts, home_pts FROM results
@@ -467,7 +529,7 @@ def analyze_moneyline(db, info, cut, mkt_p=None):
         if h2h:
             hw = sum(1 for a, h, ap, hp in h2h if (a == team and ap > hp) or (h == team and hp > ap))
             logit += 0.35 * ((hw / len(h2h)) - 0.5)
-            factors.append(f'H2H vs {opp}: {hw}-{len(h2h)-hw}')
+            factors.append(f'Recent head-to-head vs {opp}: {hw} win{"s" if hw!=1 else ""}, {len(h2h)-hw} loss{"es" if (len(h2h)-hw)!=1 else ""}')
     else:
         p0 = max(0.05, min(0.95, tp['w_wr']))
         logit = math.log(p0 / (1.0 - p0))
@@ -516,7 +578,7 @@ def parse_spread_leg(line):
     """Parse point spread / puck line / run line (e.g. 'Texans -3.5', 'Oilers -1.5 vs Leafs')."""
     s = re.sub(r'\s+', ' ', line.strip())
     # Exclude prop stats and over/under totals
-    if re.search(r"\b(?:over|under|higher|lower|more|less|yards?|yds?|tds?|touchdowns?|threes|3pm|3ptm|3pt|3pa|3's|3s|triples|fga|fgm|fta|ftm|tov|turnovers?|orebs?|drebs?|steals?|blocks?|stocks|fouls?|double|triple|minutes?|mins?|snaps?|scrimmage|completions?|interceptions?|ints?|sacks?|tackles?|tfl|pbu|qb\s*hits|fumbles?|field\s*goals?|extra\s*points?|pat|xp|kicking|rebounds?|rebs?|assists?|asts?|shots?|sog|saves|goals?|hits?|home\s*runs?|rbi|total\s*bases|singles?|doubles?|at\s*bats|pitches|batters?\s*faced|quality\s*start|strikeouts?|k's|outs?|pim|toi|longest|attempts?|carries|receptions?|catches|targets?|pra|to\s+win|moneyline|ml)\b", s, re.I):
+    if re.search(r"\b(?:over|under|higher|lower|more|less|yards?|yds?|tds?|touchdowns?|threes|3pm|3ptm|3pt|3pa|3's|3s|triples|fga|fgm|fta|ftm|tov|turnovers?|orebs?|drebs?|steals?|blocks?|stocks|fouls?|double|triple|\d+\s*(?:minutes?|mins?)|minutes|snaps?|scrimmage|completions?|interceptions?|ints?|sacks?|tackles?|tfl|pbu|qb\s*hits|fumbles?|field\s*goals?|extra\s*points?|pat|xp|kicking|rebounds?|rebs?|assists?|asts?|shots?|sog|saves|goals?|hits?|home\s*runs?|rbi|total\s*bases|singles?|doubles?|at\s*bats|pitches|batters?\s*faced|quality\s*start|strikeouts?|k's|outs?|pim|toi|longest|attempts?|carries|receptions?|catches|targets?|pra|to\s+win|moneyline|ml)\b", s, re.I):
         return None
     # Strip trailing odds / % / labels so the spread number stands out cleanly
     sc = re.sub(r'\s+(?:spread|puck\s*line|run\s*line|line|\d+(?:\.\d+)?%|[+-]\d{3,4}|@\s*\d+\.\d+|\$\d+(?:\.\d+)?)\s*$', '', s, flags=re.I)
@@ -542,7 +604,7 @@ def parse_total_leg(line):
     # Must contain vs / @ / at AND over/under number (with NO player prop stat words!)
     if not re.search(r'\b(?:vs\.?|@|at)\b', s, re.I):
         return None
-    if re.search(r"\b(?:yards?|yds?|tds?|touchdowns?|threes|3pm|3ptm|3pt|3pa|3's|3s|triples|fga|fgm|fta|ftm|tov|turnovers?|orebs?|drebs?|steals?|blocks?|stocks|fouls?|double|triple|minutes?|mins?|snaps?|scrimmage|completions?|interceptions?|ints?|sacks?|tackles?|tfl|pbu|qb\s*hits|fumbles?|field\s*goals?|extra\s*points?|pat|xp|kicking|points?|pts|goals?|rebounds?|rebs?|assists?|asts?|shots?|sog|saves|hits?|home\s*runs?|rbi|total\s*bases|singles?|doubles?|at\s*bats|pitches|batters?\s*faced|quality\s*start|strikeouts?|k's|outs?|pim|toi|longest|attempts?|carries|receptions?|catches|targets?|pra)\b", s, re.I):
+    if re.search(r"\b(?:yards?|yds?|tds?|touchdowns?|threes|3pm|3ptm|3pt|3pa|3's|3s|triples|fga|fgm|fta|ftm|tov|turnovers?|orebs?|drebs?|steals?|blocks?|stocks|fouls?|double|triple|\d+\s*(?:minutes?|mins?)|minutes|snaps?|scrimmage|completions?|interceptions?|ints?|sacks?|tackles?|tfl|pbu|qb\s*hits|fumbles?|field\s*goals?|extra\s*points?|pat|xp|kicking|points?|pts|goals?|rebounds?|rebs?|assists?|asts?|shots?|sog|saves|hits?|home\s*runs?|rbi|total\s*bases|singles?|doubles?|at\s*bats|pitches|batters?\s*faced|quality\s*start|strikeouts?|k's|outs?|pim|toi|longest|attempts?|carries|receptions?|catches|targets?|pra)\b", s, re.I):
         return None
     m = re.search(r'\b(over|under|o|u)\s+(\d{1,3}(?:\.5)?)\b', s, re.I)
     if not m:
@@ -644,16 +706,19 @@ def analyze_spread(db, info, cut, mkt_p=None):
         # Blend recency margin (35%) with opponent-adjusted SRS power rating (65%)
         exp_m = 0.35 * raw_m + 0.65 * srs_m
         if abs(srs_m - raw_m) >= 1.0:
-            factors.append(f'SOS-adj rating: {srs.get(team,0.0):+.1f} vs {srs.get(opp,0.0):+.1f}' if op else f'SOS-adj rating: {srs.get(team,0.0):+.1f}')
-        if is_home == 1.0: exp_m += hfa_m; factors.append('Home field/court')
-        elif is_home == 0.0: exp_m -= hfa_m; factors.append(f'Road at {opp}')
+            if op:
+                factors.append(f'Schedule-adjusted strength: {team} {srs.get(team,0.0):+.1f} pts/g vs {opp} {srs.get(opp,0.0):+.1f} pts/g (compared to an average team)')
+            else:
+                factors.append(f'Schedule-adjusted strength: {team} plays {srs.get(team,0.0):+.1f} pts/g compared to an average team')
+        if is_home == 1.0: exp_m += hfa_m; factors.append(f'Playing at home (usually worth ~+{hfa_m:.1f} {unit})')
+        elif is_home == 0.0: exp_m -= hfa_m; factors.append(f'Playing on the road at {opp} (usually worth ~-{hfa_m:.1f} {unit})')
         if tp['rest'] is not None and op and op['rest'] is not None:
             rd = tp['rest'] - op['rest']
             if abs(rd) >= 2:
                 r_pts = max(-2.5, min(2.5, (0.4 if lg == 'NFL' else 0.7) * rd))
                 exp_m += r_pts
-                factors.append(f'Rest edge: {rd:+d}d ({r_pts:+.1f} {unit})')
-        factors.append(f'Projected margin {exp_m:+.1f} {unit}')
+                factors.append(f'{abs(rd)} {"more" if rd>0 else "fewer"} days of rest than {opp} ({r_pts:+.1f} {unit} impact)')
+        factors.append(f'Projected margin: {team} by {exp_m:+.1f} {unit}' if exp_m >= 0 else f'Projected margin: {team} trails by {abs(exp_m):.1f} {unit}')
         games, hits, raw_wr, l10_wr = tp['games'], tp['hits'], tp['raw_wr'], tp['l10_wr']
         club_wr = tp['home_wr'] if is_home == 1.0 else tp['away_wr']
 
