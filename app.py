@@ -58,6 +58,20 @@ STATS={
     'blocks':('NBA','blk','blocks'),'block':('NBA','blk','blocks'),'blk':('NBA','blk','blocks'),'blks':('NBA','blk','blocks'),
     'stocks':('NBA','stocks','steals+blocks'),'steals + blocks':('NBA','stocks','steals+blocks'),'steals+blocks':('NBA','stocks','steals+blocks'),
     'stl + blk':('NBA','stocks','steals+blocks'),'stl+blk':('NBA','stocks','steals+blocks'),
+    'blks+stls':('NBA','stocks','blocks+steals'),'blks + stls':('NBA','stocks','blocks+steals'),
+    'stls+blks':('NBA','stocks','steals+blocks'),'stls + blks':('NBA','stocks','steals+blocks'),
+    'blocks+steals':('NBA','stocks','blocks+steals'),'blocks + steals':('NBA','stocks','blocks+steals'),
+    'blk+stl':('NBA','stocks','blocks+steals'),'blk + stl':('NBA','stocks','blocks+steals'),
+    'nba fantasy score':('NBA','nba_fs','fantasy score'),'fantasy score':('NBA','nba_fs','fantasy score'),
+    'fantasy pts':('NBA','nba_fs','fantasy score'),'fantasy points':('NBA','nba_fs','fantasy score'),'fpts':('NBA','nba_fs','fantasy score'),
+    'nfl fantasy score':('NFL','nfl_fs','fantasy score'),
+    'nhl fantasy score':('NHL','nhl_fs','fantasy score'),'goalie fantasy score':('NHL','nhl_fs','fantasy score'),
+    '3-pt attempted':('NBA','tpa','3-pt attempts'),'3-pt att':('NBA','tpa','3-pt attempts'),'3pt att':('NBA','tpa','3-pt attempts'),
+    '3-pointers att':('NBA','tpa','3-pt attempts'),'3-pt fg made':('NBA','triples','made threes'),'3pt fg made':('NBA','triples','made threes'),
+    '3-pt made fg':('NBA','triples','made threes'),
+    'fg attempted':('NBA','fga','FG attempts'),'ft attempted':('NBA','fta','FT attempts'),'free throws att':('NBA','fta','FT attempts'),
+    'off rebounds':('NBA','oreb','offensive rebounds'),'offensive rebs':('NBA','oreb','offensive rebounds'),'off. rebounds':('NBA','oreb','offensive rebounds'),
+    'def rebounds':('NBA','dreb','defensive rebounds'),'defensive rebs':('NBA','dreb','defensive rebounds'),'def. rebounds':('NBA','dreb','defensive rebounds'),
     'fgm':('NBA','fgm','FG made'),'fg made':('NBA','fgm','FG made'),'field goals made':('NBA','fgm','FG made'),'field goals':('NBA','fgm','FG made'),
     'ftm':('NBA','ftm','FT made'),'ft made':('NBA','ftm','FT made'),'free throws made':('NBA','ftm','FT made'),'free throws':('NBA','ftm','FT made'),
     'defensive rebounds':('NBA','dreb','defensive rebounds'),'defensive rebound':('NBA','dreb','defensive rebounds'),
@@ -70,15 +84,15 @@ STATS={
     'rebounds':('NBA','reb','rebounds'),'reb':('NBA','reb','rebounds'),'rebs':('NBA','reb','rebounds'),
     'assists':('NBA','ast','assists'),'ast':('NBA','ast','assists'),'asts':('NBA','ast','assists'),
     'pts + reb + ast':('NBA','pra','pts+reb+ast'),'pts+reb+ast':('NBA','pra','pts+reb+ast'),
-    'pts+rebs+asts':('NBA','pra','pts+reb+ast'),'p+r+a':('NBA','pra','pts+reb+ast'),
-    'pra':('NBA','pra','pts+reb+ast'),'points + rebounds + assists':('NBA','pra','pts+reb+ast'),
-    'pts + reb':('NBA','pr','pts+reb'),'pts+reb':('NBA','pr','pts+reb'),'pts+rebs':('NBA','pr','pts+reb'),
+    'pts+rebs+asts':('NBA','pra','pts+reb+ast'),'pts + rebs + asts':('NBA','pra','pts+reb+ast'),'pts/rebs/asts':('NBA','pra','pts+reb+ast'),'p+r+a':('NBA','pra','pts+reb+ast'),
+    'pra':('NBA','pra','pts+reb+ast'),'points + rebounds + assists':('NBA','pra','pts+reb+ast'),'points+rebs+asts':('NBA','pra','pts+reb+ast'),
+    'pts + reb':('NBA','pr','pts+reb'),'pts+reb':('NBA','pr','pts+reb'),'pts+rebs':('NBA','pr','pts+reb'),'pts + rebs':('NBA','pr','pts+reb'),
     'points + rebounds':('NBA','pr','pts+reb'),'points+rebounds':('NBA','pr','pts+reb'),
     'pr':('NBA','pr','pts+reb'),'p+r':('NBA','pr','pts+reb'),
-    'pts + ast':('NBA','pa','pts+ast'),'pts+ast':('NBA','pa','pts+ast'),'pts+asts':('NBA','pa','pts+ast'),
+    'pts + ast':('NBA','pa','pts+ast'),'pts+ast':('NBA','pa','pts+ast'),'pts+asts':('NBA','pa','pts+ast'),'pts + asts':('NBA','pa','pts+ast'),
     'points + assists':('NBA','pa','pts+ast'),'points+assists':('NBA','pa','pts+ast'),
     'pa':('NBA','pa','pts+ast'),'p+a':('NBA','pa','pts+ast'),
-    'reb + ast':('NBA','ra','reb+ast'),'reb+ast':('NBA','ra','reb+ast'),'rebs+asts':('NBA','ra','reb+ast'),
+    'reb + ast':('NBA','ra','reb+ast'),'reb+ast':('NBA','ra','reb+ast'),'rebs+asts':('NBA','ra','reb+ast'),'rebs + asts':('NBA','ra','reb+ast'),
     'rebounds + assists':('NBA','ra','reb+ast'),'rebounds+assists':('NBA','ra','reb+ast'),
     'ra':('NBA','ra','reb+ast'),'r+a':('NBA','ra','reb+ast'),
     'pass yd':('NFL','passyd','pass yards'),'passing yd':('NFL','passyd','pass yards'),
@@ -92,30 +106,42 @@ STATS={
     'receiving yds':('NFL','recyd','receiving yds'),'rec yds':('NFL','recyd','receiving yards'),
     'passing':('NFL','passyd','pass yards'),'rushing':('NFL','rushyd','rush yards'),'receiving':('NFL','recyd','receiving yards'),
     'pass + rush yards':('NFL','passrush','pass + rush yards'),'pass+rush yards':('NFL','passrush','pass + rush yards'),
-    'passing + rushing yards':('NFL','passrush','pass + rush yards'),'pass + rush yds':('NFL','passrush','pass + rush yards'),
-    'pass+rush yds':('NFL','passrush','pass + rush yards'),'total yards':('NFL','passrush','pass + rush yards'),
+    'passing + rushing yards':('NFL','passrush','pass + rush yards'),'passing+rushing yards':('NFL','passrush','pass + rush yards'),
+    'passing+rushing yds':('NFL','passrush','pass + rush yards'),'pass + rush yds':('NFL','passrush','pass + rush yards'),
+    'pass+rush yds':('NFL','passrush','pass + rush yards'),'pass+rush yd':('NFL','passrush','pass + rush yards'),
+    'pass+rush':('NFL','passrush','pass + rush yards'),'pass + rush':('NFL','passrush','pass + rush yards'),
+    'passing+rushing':('NFL','passrush','pass + rush yards'),'total yards':('NFL','passrush','pass + rush yards'),
     'rec + rush yds':('NFL','rushrec','rush + rec yards'),'rec+rush yds':('NFL','rushrec','rush + rec yards'),
+    'rushing+receiving yards':('NFL','rushrec','rush + rec yards'),'rushing+receiving yds':('NFL','rushrec','rush + rec yards'),
+    'rushing+receiving':('NFL','rushrec','rush + rec yards'),'rush+rec yd':('NFL','rushrec','rush + rec yards'),
     'scrimmage':('NFL','rushrec','rush + rec yards'),
     'total tds':('NFL','totaltd','total TDs'),'total touchdowns':('NFL','totaltd','total TDs'),
     'pass + rush tds':('NFL','totaltd','total TDs'),'pass+rush tds':('NFL','totaltd','total TDs'),
+    'pass+rush+rec tds':('NFL','totaltd','total TDs'),'pass + rush + rec tds':('NFL','totaltd','total TDs'),
+    'pass+rush+rec td':('NFL','totaltd','total TDs'),'pass + rush + rec td':('NFL','totaltd','total TDs'),
+    'passing+rushing+receiving tds':('NFL','totaltd','total TDs'),
+    'rush+rec tds':('NFL','anytd','rush + rec TDs'),'rush + rec tds':('NFL','anytd','rush + rec TDs'),
+    'rush+rec td':('NFL','anytd','rush + rec TDs'),'rush + rec td':('NFL','anytd','rush + rec TDs'),
+    'rushing+receiving tds':('NFL','anytd','rush + rec TDs'),
     'passing + rushing tds':('NFL','totaltd','total TDs'),'anytime scorer':('NFL','anytd','anytime TD'),
     'offensive snaps':('NFL','offsnaps','offensive snaps'),'off snaps':('NFL','offsnaps','offensive snaps'),
     'snaps':('NFL','offsnaps','offensive snaps'),
     'defensive snaps':('NFL','defsnaps','defensive snaps'),'def snaps':('NFL','defsnaps','defensive snaps'),
-    'completions':('NFL','comp','completions'),'pass completions':('NFL','comp','completions'),'passing completions':('NFL','comp','completions'),'comp':('NFL','comp','completions'),
+    'completions':('NFL','comp','completions'),'pass completions':('NFL','comp','completions'),'passing completions':('NFL','comp','completions'),'pass comp':('NFL','comp','completions'),'passing comp':('NFL','comp','completions'),'comp':('NFL','comp','completions'),
     'interceptions':('NFL','ints','interceptions thrown'),'interception':('NFL','ints','interceptions thrown'),'ints':('NFL','ints','interceptions thrown'),'int':('NFL','ints','interceptions thrown'),'pass interceptions':('NFL','ints','interceptions thrown'),'ints thrown':('NFL','ints','interceptions thrown'),
     'sacks taken':('NFL','sacks_taken','sacks taken'),'times sacked':('NFL','sacks_taken','sacks taken'),
     'pass first downs':('NFL','pass_fd','passing 1st downs'),'passing first downs':('NFL','pass_fd','passing 1st downs'),
     'rush first downs':('NFL','rush_fd','rushing 1st downs'),'rushing first downs':('NFL','rush_fd','rushing 1st downs'),
     'rec first downs':('NFL','rec_fd','receiving 1st downs'),'receiving first downs':('NFL','rec_fd','receiving 1st downs'),
     'fumbles lost':('NFL','fuml','fumbles lost'),'fumble lost':('NFL','fuml','fumbles lost'),
-    'field goals made':('NFL','fgm_k','field goals made'),'kicking fg':('NFL','fgm_k','field goals made'),'fgs made':('NFL','fgm_k','field goals made'),
+    'field goals made':('NFL','fgm_k','field goals made'),'field goal made':('NFL','fgm_k','field goals made'),'kicking fg':('NFL','fgm_k','field goals made'),'fgs made':('NFL','fgm_k','field goals made'),
     'field goal attempts':('NFL','fg_att','FG attempts'),'fg attempts kicked':('NFL','fg_att','FG attempts'),
-    'extra points':('NFL','patm','extra points made'),'extra points made':('NFL','patm','extra points made'),'pat':('NFL','patm','extra points made'),'xp':('NFL','patm','extra points made'),'xpm':('NFL','patm','extra points made'),
+    'extra points':('NFL','patm','extra points made'),'extra points made':('NFL','patm','extra points made'),'extra pts made':('NFL','patm','extra points made'),'extra pts':('NFL','patm','extra points made'),'xp made':('NFL','patm','extra points made'),'pat made':('NFL','patm','extra points made'),'pats made':('NFL','patm','extra points made'),'pat':('NFL','patm','extra points made'),'xp':('NFL','patm','extra points made'),'xpm':('NFL','patm','extra points made'),
     'longest field goal':('NFL','fg_long','longest FG'),'longest fg':('NFL','fg_long','longest FG'),
-    'kicking points':('NFL','kick_pts','kicking points'),'kicker points':('NFL','kick_pts','kicking points'),
+    'kicking points':('NFL','kick_pts','kicking points'),'kicking pts':('NFL','kick_pts','kicking points'),'kicker points':('NFL','kick_pts','kicking points'),
     'sacks':('NFL','def_sacks','sacks'),'sack':('NFL','def_sacks','sacks'),'defensive sacks':('NFL','def_sacks','sacks'),
-    'tackles':('NFL','tackles','tackles'),'total tackles':('NFL','tackles','tackles'),'tackles + assists':('NFL','tackles','tackles'),'tackles+assists':('NFL','tackles','tackles'),'tkl':('NFL','tackles','tackles'),
+    'tackles':('NFL','tackles','tackles'),'total tackles':('NFL','tackles','tackles'),'tackles + assists':('NFL','tackles','tackles'),'tackles+assists':('NFL','tackles','tackles'),'tackles and assists':('NFL','tackles','tackles'),'tackles+ast':('NFL','tackles','tackles'),'tackles + ast':('NFL','tackles','tackles'),'tackles+asts':('NFL','tackles','tackles'),'tackles + asts':('NFL','tackles','tackles'),'tkl+ast':('NFL','tackles','tackles'),'tkl + ast':('NFL','tackles','tackles'),'tkl':('NFL','tackles','tackles'),
+    'assisted tackles':('NFL','tkl_ast','assisted tackles'),'ast tackles':('NFL','tkl_ast','assisted tackles'),
     'solo tackles':('NFL','tkl_solo','solo tackles'),
     'tfl':('NFL','tfl','tackles for loss'),'tackles for loss':('NFL','tfl','tackles for loss'),
     'defensive interceptions':('NFL','def_int','def interceptions'),'def interceptions':('NFL','def_int','def interceptions'),
@@ -172,19 +198,21 @@ STATS={
     'rbis':('MLB','mlb_rbi','RBIs'),'rbi':('MLB','mlb_rbi','RBIs'),
     'total bases':('MLB','mlb_tb','total bases'),'tb':('MLB','mlb_tb','total bases'),
     'runs':('MLB','mlb_runs','runs'),'runs scored':('MLB','mlb_runs','runs'),
-    'runs + rbis':('MLB','mlb_rr','R+RBI'),'runs + rbi':('MLB','mlb_rr','R+RBI'),'r+rbi':('MLB','mlb_rr','R+RBI'),
-    'walks':('MLB','mlb_bb','walks'),'bb':('MLB','mlb_bb','walks'),
+    'runs + rbis':('MLB','mlb_rr','R+RBI'),'runs+rbis':('MLB','mlb_rr','R+RBI'),'runs + rbi':('MLB','mlb_rr','R+RBI'),'runs+rbi':('MLB','mlb_rr','R+RBI'),'r+rbi':('MLB','mlb_rr','R+RBI'),
+    'walks':('MLB','mlb_bb','walks'),'base on balls':('MLB','mlb_bb','walks'),'bb':('MLB','mlb_bb','walks'),
     'stolen bases':('MLB','mlb_sb','stolen bases'),'sb':('MLB','mlb_sb','stolen bases'),
     'hits + runs + rbis':('MLB','mlb_hrr','H+R+RBI'),'hits+runs+rbis':('MLB','mlb_hrr','H+R+RBI'),
     'hits + runs + rbi':('MLB','mlb_hrr','H+R+RBI'),'hits+runs+rbi':('MLB','mlb_hrr','H+R+RBI'),
+    'h+r+rbis':('MLB','mlb_hrr','H+R+RBI'),'h + r + rbis':('MLB','mlb_hrr','H+R+RBI'),
     'h+r+rbi':('MLB','mlb_hrr','H+R+RBI'),'h + r + rbi':('MLB','mlb_hrr','H+R+RBI'),
     'h/r/rbi':('MLB','mlb_hrr','H+R+RBI'),
-    'batter strikeouts':('MLB','mlb_so','batter strikeouts'),'batter ks':('MLB','mlb_so','batter strikeouts'),
+    'batter strikeouts':('MLB','mlb_so','batter strikeouts'),'batter ks':('MLB','mlb_so','batter strikeouts'),'batter so':('MLB','mlb_so','batter strikeouts'),
+    'hitter strikeouts':('MLB','mlb_so','batter strikeouts'),'hitter ks':('MLB','mlb_so','batter strikeouts'),'hitter so':('MLB','mlb_so','batter strikeouts'),
     'strikeouts':('MLB','mlb_k','strikeouts'),'ks':('MLB','mlb_k','strikeouts'),"k's":('MLB','mlb_k','strikeouts'),
-    'pitcher strikeouts':('MLB','mlb_k','strikeouts'),'pitcher ks':('MLB','mlb_k','strikeouts'),
+    'pitcher strikeouts':('MLB','mlb_k','strikeouts'),'pitcher ks':('MLB','mlb_k','strikeouts'),'pitcher so':('MLB','mlb_k','strikeouts'),
     'strikeouts thrown':('MLB','mlb_k','strikeouts'),
-    'outs':('MLB','mlb_outs','outs recorded'),'pitching outs':('MLB','mlb_outs','outs recorded'),'outs recorded':('MLB','mlb_outs','outs recorded'),
-    'earned runs':('MLB','mlb_er','earned runs'),'er':('MLB','mlb_er','earned runs'),
+    'outs':('MLB','mlb_outs','outs recorded'),'pitching outs':('MLB','mlb_outs','outs recorded'),'pitcher outs':('MLB','mlb_outs','outs recorded'),'outs recorded':('MLB','mlb_outs','outs recorded'),
+    'earned runs':('MLB','mlb_er','earned runs'),'earned runs allowed':('MLB','mlb_er','earned runs'),'er allowed':('MLB','mlb_er','earned runs'),'er':('MLB','mlb_er','earned runs'),
     'hits allowed':('MLB','mlb_ha','hits allowed'),'pitcher hits allowed':('MLB','mlb_ha','hits allowed'),
     'walks allowed':('MLB','mlb_bba','walks allowed'),'pitcher walks':('MLB','mlb_bba','walks allowed'),
     'singles':('MLB','mlb_1b','singles'),'single':('MLB','mlb_1b','singles'),'1b':('MLB','mlb_1b','singles'),
@@ -199,10 +227,33 @@ STATS={
 }
 STAT_RE='|'.join(re.escape(k) for k in sorted(STATS,key=len,reverse=True))
 SIDE_MAP={'over':'over','higher':'over','more':'over','o':'over','under':'under','lower':'under','less':'under','u':'under'}
-LEG_RE=re.compile(rf"^(?:(yes|no)\s*[·•:\-]\s*)?([\w .’'\-]+?)(?:\s*\([A-Z]{{2,4}}\))?\s*[:·•\-]?\s+(?:(over|under|higher|lower|more|less|o|u)\s+(\d{{1,3}}\.5)|(\d{{1,3}})\+)\s+({STAT_RE})(?:\s+(?:full\s+game|game|\d+(?:\.\d+)?%|[+-]\d{{3,4}}|@\s*\d+\.\d+|\$\d+(?:\.\d+)?))*$",re.I)
+LEG_RE=re.compile(rf"^(?:(yes|no)\s*[·•:\-]\s*)?([\w .’'\-]+?)(?:\s*\([A-Z]{{2,4}}\))?\s*[:·•\-]?\s+(?:(over|under|higher|lower|more|less|o|u)\s+(\d{{1,3}}\.5)|(\d{{1,3}})\+)\s+({STAT_RE})(?:\s+(?:full\s+game|game|goblin|demon|taco|standard|promo|discount|discounted|flash\s*sale|alt|\d+(?:\.\d+)?%|[+-]\d{{3,4}}|@\s*\d+\.\d+|\$\d+(?:\.\d+)?))*$",re.I)
 MATCHUP_RE=re.compile(r'^[A-Za-z0-9.\s]+?\s+(?:vs\.?|@|at)\s+[A-Za-z0-9.\s]+$',re.I)
-NOISE_RE=re.compile(r'^(?:\d+(?:\.\d+)?%|[+-]\d{3,4}|\$\d+(?:\.\d+)?|[\W_]+|\d{1,2}:\d{2}(?:\s*[ap]m)?|\d+\s+picks?|\d+\s+more\b.*|x\s*combo|combo|sgp|same\s+game|safari|chrome|lte|5g|wifi|done|share|edit|copy|cancel|search|return|filter|more|open|settled|cash\s*out|slip|bet\s*slip|power\s+play|flex\s+play|payout.*|to\s+win\s+\$?[\d.,]+|entry.*|[a-zA-Z]{1,3})$',re.I)
+NOISE_RE=re.compile(r'^(?:\d+(?:\.\d+)?%|[+-]\d{3,4}|\$\d+(?:\.\d+)?|[\W_]+|\d{1,2}:\d{2}(?:\s*[ap]m)?|\d+\s+picks?|\d+\s+more\b.*|x\s*combo|combo|sgp|same\s+game|safari|chrome|lte|5g|wifi|done|share|edit|copy|cancel|search|return|filter|more|less|higher|lower|open|settled|cash\s*out|slip|bet\s*slip|your\s+picks?|my\s+picks?|selected\s+picks?|your\s+slip|your\s+combo|lineup|your\s+lineup|power\s+play|flex\s+play|power|flex|goblin|demon|taco|standard|promo|discount|discounted|flash\s*sale|pick\s+more|submit\s+lineup|place\s+lineup|place\s+order|place\s+bet|review\s+order|submit|continue|confirm|buy|clear\s+all|remove\s+all|edit\s+slip|add\s+to\s+slip|max\s+payout.*|potential\s+payout.*|est\.?\s+payout.*|total\s+payout.*|win\s+up\s+to.*|payout.*|to\s+win\s+\$?[\d.,]+|to\s+pay.*|entry.*|less\s*[/|]\s*more|more\s*[/|]\s*less|[a-zA-Z]{1,3})$',re.I)
+SLIP_HEADER_RE=re.compile(r'^(?:[^\w]*)(?:your\s+picks?|my\s+picks?|selected\s+picks?|your\s+slip|your\s+combo|combo\s+picks?|picks?\s+in\s+(?:your\s+)?slip|your\s+bet|bet\s+slip)(?:\s*[\(\[]?\d+[\)\]]?)?\s*[:·•\-–—]?\s*$',re.I)
+TEAM_POS_RE=re.compile(r'^[A-Z]{2,4}\s*[-–—]\s*[A-Z]{1,3}(?:\s*[·•\-–—]\s*.*)?$')
 LOOKS_LIKE_LEG=re.compile(r'(?:\d+\.5|\d+\+|\b(?:over|under|higher|lower)\b|\bmore\b(?!\s+[a-z]?$))',re.I)
+
+def _is_pick_like(s):
+    """True if a single line looks like a real prop/ML/spread/total selection."""
+    t=s.strip()
+    if not t or NOISE_RE.fullmatch(t): return False
+    if LEG_RE.fullmatch(re.sub(r'\s+',' ',t)): return True
+    if re.search(r'\b(?:to\s+win|moneyline|money\s+line|ml)\b',t,re.I) and moneyline.parse_team_leg(t): return True
+    if moneyline.parse_spread_leg(t) or moneyline.parse_total_leg(t): return True
+    return bool(LOOKS_LIKE_LEG.search(t))
+
+def _slice_kalshi_picks(text):
+    """If a Kalshi-style slip header (e.g. 'Your picks (4)') appears WITH real picks below it, slice from there down.
+    Never affects PrizePicks/DK/FD/Underdog/other sportsbooks without that header, nor a trailing footer header."""
+    raw_lines=text.splitlines()
+    for i in range(len(raw_lines)-1,-1,-1):
+        cand=raw_lines[i].strip().strip('.,;:')
+        if SLIP_HEADER_RE.fullmatch(cand):
+            below=raw_lines[i+1:]
+            if any(_is_pick_like(x) for x in below):
+                return '\n'.join(below)
+    return text
 
 def _matchup_pair(s):
     """Extract (lg, code1, code2, name1, name2) from a bare matchup header like 'Bears vs Packers'."""
@@ -230,10 +281,12 @@ def _attach_matchup(s,ctx):
 
 def normalize_lines(raw):
     """Pair multi-line sportsbook pastes, preserve matchup context, and keep unknown lines."""
+    raw=_slice_kalshi_picks(raw)
     pre=[]; ctx=None
     for s in raw.splitlines():
         s=re.sub(r'^(?:[\u2022•\-\*]+\s*|\d+[.)]\s+|pick:\s*)','',s.strip(),flags=re.I)
         if not s: continue
+        if TEAM_POS_RE.fullmatch(s): continue
         if re.search(r'\b(?:to\s+win|moneyline|money\s+line|ml)\b',s,re.I) and moneyline.parse_team_leg(s):
             pre.append(_attach_matchup(s,ctx))
             continue
@@ -246,7 +299,7 @@ def normalize_lines(raw):
             continue
         if NOISE_RE.fullmatch(s): continue
         pre.append(s)
-    prop_start=re.compile(r'^(?:(?:over|under|higher|lower|more|less|o|u)\s+\d{1,3}(?:\.\d+)?|\d{1,3}\+)\s+[a-z]',re.I)
+    prop_start=re.compile(r'^(?:(?:over|under|higher|lower|more|less|o|u)\s+\d{1,3}(?:\.\d+)?|\d{1,3}\+)\s+[a-z0-9]',re.I)
     name_only=re.compile(r"^(?:[A-Z][\w.’'\-]*(?:\s+[A-Z][\w.’'\-]*){1,3}(?:\s*\([A-Z]{2,4}\))?|[A-Z]{2,}[a-z][\w.’'\-]*):?$")
     out=[]; i=0
     while i<len(pre):
@@ -316,7 +369,7 @@ def _active_roster(db,lg,cut):
         _ROSTER_CACHE[ck]=rows
     return rows
 
-def find_player_smart(db,lg,name,cut):
+def find_player_smart(db,lg,name,cut,col=None):
     pid=players.find(db,lg,name,cut)
     if pid: return pid,name
     # Split OCR-fused initials like "AJDillon" -> "AJ Dillon"
@@ -330,6 +383,19 @@ def find_player_smart(db,lg,name,cut):
     key=players.norm(cleaned)
     if not key: return None,name
     roster=_active_roster(db,lg,cut)
+    # 0. Disambiguate exact duplicate names (e.g. two NFL "Justin Jefferson" players — WR vs LB!)
+    exact=[r for r in roster if r[2]==key]
+    if len(exact)>1:
+        if col and col in players.STAT_SQL:
+            expr=players.STAT_SQL[col]
+            scored=[]
+            for r in exact:
+                nn=db.execute(f"SELECT COUNT(*) FROM box WHERE lg=? AND pid=? AND day<? AND ({expr}) IS NOT NULL",(lg,r[0],str(cut))).fetchone()[0]
+                scored.append((nn,r[3],r[4],r))
+            scored.sort(key=lambda x:(x[0]>0,x[0],x[1],x[2]),reverse=True)
+            if scored[0][0]>0: return scored[0][3][0],scored[0][3][1]
+        exact.sort(key=lambda r:(r[3],r[4]),reverse=True)
+        return exact[0][0],exact[0][1]
     # 1. Abbreviated first initial + last name (e.g., "N. Jokic", "S Curry", "C. Stroud")
     parts=cleaned.split()
     if len(parts)==2 and len(re.sub(r'\W','',parts[0]))==1:
@@ -361,11 +427,14 @@ def prior_for(db,lg,col,name,cut):
     if lg=='NBA' and col=='triples':
         rows=prior(db,name,cut)
         if rows: return rows
-        pid,resolved=find_player_smart(db,lg,name,cut)
-        return players.prior(db,resolved,cut) if pid else []
-    pid,resolved=find_player_smart(db,lg,name,cut)
-    if not pid: return []
-    return [(d,load,None,val) for d,load,val in players.prior_stat(db,lg,resolved,col,cut)]
+        pid,_=find_player_smart(db,lg,name,cut,col=col)
+        if not pid: return []
+        return db.execute("SELECT day,load,tpa,triples FROM box WHERE lg='NBA' AND pid=? AND day<? ORDER BY day DESC LIMIT 50",(pid,cut)).fetchall()
+    pid,_=find_player_smart(db,lg,name,cut,col=col)
+    if not pid or col not in players.STAT_SQL or not players.active(db): return []
+    expr=players.STAT_SQL[col]
+    rs=db.execute(f"SELECT day,load,{expr} FROM box WHERE lg=? AND pid=? AND day<? ORDER BY day DESC LIMIT 50",(lg,pid,cut)).fetchall()
+    return [(d,load,None,val) for d,load,val in rs if val is not None]
 
 def _build_warnings(report):
     """Hard-data-backed plain-English warnings citing exact numbers for a leg report."""
@@ -590,30 +659,54 @@ def analyze(db,q):
             reports.append(report)
             continue
         rows=prior_for(db,lg,col,name,cut)
-        if not rows and active_db and lg=='NBA' and col in ('pts','ast') and not players.find(db,'NBA',name,cut):
-            alt_col='nhl_pts' if col=='pts' else 'nhl_ast'
-            report,spec=extrasports.analyze_extra(db,'NHL',name,side,line,alt_col,label,cut)
-            if report.get('games',0)>0:
-                if mkt_p is not None:
-                    report['market_prob']=mkt_p
-                    if report.get('model'):
-                        md=report['model']
-                        md['edge']=round(md['prob']-mkt_p,4)
-                        md['verdict']='value' if md['edge']>=0.03 else ('fade' if md['edge']<=-0.03 else 'fair')
-                if spec:
-                    spec['market_prob']=mkt_p
-                    specs.append(spec)
-                report['source_line']=src_line
-                _attach_meta(report,spec)
-                reports.append(report)
-                continue
+        # Disambiguate cross-sport stat names (PrizePicks "FG Made", "FG Attempts", "Fantasy Score", "Points", "Assists", "Triples")
+        if not rows and active_db and lg=='NBA':
+            nfl_map={'fgm':'fgm_k','fga':'fg_att','nba_fs':'nfl_fs'}
+            if col in nfl_map:
+                alt_col=nfl_map[col]
+                alt_rows=prior_for(db,'NFL',alt_col,name,cut)
+                if alt_rows:
+                    lg,col,rows='NFL',alt_col,alt_rows
+            if not rows and col in ('pts','ast','nba_fs') and not players.find(db,'NBA',name,cut):
+                nhl_map={'pts':'nhl_pts','ast':'nhl_ast','nba_fs':'nhl_fs'}
+                report,spec=extrasports.analyze_extra(db,'NHL',name,side,line,nhl_map[col],label,cut)
+                if report.get('games',0)>0:
+                    if mkt_p is not None:
+                        report['market_prob']=mkt_p
+                        if report.get('model'):
+                            md=report['model']
+                            md['edge']=round(md['prob']-mkt_p,4)
+                            md['verdict']='value' if md['edge']>=0.03 else ('fade' if md['edge']<=-0.03 else 'fair')
+                    if spec:
+                        spec['market_prob']=mkt_p
+                        specs.append(spec)
+                    report['source_line']=src_line
+                    _attach_meta(report,spec)
+                    reports.append(report)
+                    continue
+            if not rows and col=='triples' and not players.find(db,'NBA',name,cut):
+                report,spec=extrasports.analyze_extra(db,'MLB',name,side,line,'mlb_3b','triples',cut)
+                if report.get('games',0)>0:
+                    if mkt_p is not None:
+                        report['market_prob']=mkt_p
+                        if report.get('model'):
+                            md=report['model']
+                            md['edge']=round(md['prob']-mkt_p,4)
+                            md['verdict']='value' if md['edge']>=0.03 else ('fade' if md['edge']<=-0.03 else 'fair')
+                    if spec:
+                        spec['market_prob']=mkt_p
+                        specs.append(spec)
+                    report['source_line']=src_line
+                    _attach_meta(report,spec)
+                    reports.append(report)
+                    continue
         n=len(rows)
         report=dict(player=name,side=side,line=line,league=lg,stat=label,games=n,source_line=src_line)
         if mkt_p is not None:
             report['market_prob']=mkt_p
         leg_spec=None; use_club=None; use_opp=None; self_out=None
         if active_db:
-            pid,resolved_name=find_player_smart(db,lg,name,cut)
+            pid,resolved_name=find_player_smart(db,lg,name,cut,col=col)
             if pid:
                 nm_row=db.execute("SELECT name FROM box WHERE lg=? AND pid=? ORDER BY day DESC LIMIT 1",(lg,pid)).fetchone()
                 canon=nm_row[0] if nm_row and nm_row[0] else resolved_name
@@ -743,15 +836,25 @@ def replay(db):
         log_loss=sum(x for _,x in scores)/len(scores) if scores else None)
 
 def clean_ocr(text):
-    """Preserve single-line legs (incl. Yes/No · Player: X+ stat), rejoin wrapped lines, and pair 2-line rows."""
-    prop_re=re.compile(r'^(?:(?:over|under|higher|lower|more|less|o|u)\s+\d{1,3}(?:\.\d+)?|\d{1,3}\+)\s+[a-z].*$',re.I)
-    name_re=re.compile(r"^(?:(?:yes|no)\s*[·•:\-]\s*)?(?:[A-Z][\w.’'\-]*(?:\s+[A-Z][\w.’'\-]*){1,3}|[A-Z]{2,}[a-z][\w.’'\-]*):?$",re.I)
-    single_leg_re=re.compile(r'^(?:(?:yes|no)\s*[·•:\-]\s*)?[\w .’\'\-]+:?\s+(?:(?:over|under|higher|lower|more|less|o|u)\s+\d{1,3}(?:\.\d+)?|\d{1,3}\+)\s+[a-z]',re.I)
-    wrap_end=re.compile(r'(?:\d+\+|\d+\.5|\b(?:over|under|higher|lower|more|less|passing|rushing|receiving|pass|rush|rec|anytime|made))$',re.I)
+    """Slice Kalshi 'Your picks' section when present; handle PrizePicks/DK/FD/Underdog/multi-line cards cleanly."""
+    text=_slice_kalshi_picks(text)
+    prop_re=re.compile(r'^(?:(?:over|under|higher|lower|more|less|o|u)\s+\d{1,3}(?:\.\d+)?|\d{1,3}\+)\s+[a-z0-9].*$',re.I)
+    name_re=re.compile(r"^(?:(?:yes|no)\s*[·•:\-]\s*)?(?:[A-Z][\w.’'\-]*(?:\s+[A-Z][\w.’'\-]*){1,3}(?:\s*\([A-Z]{2,4}\))?|[A-Z]{2,}[a-z][\w.’'\-]*):?$",re.I)
+    single_leg_re=re.compile(r'^(?:(?:yes|no)\s*[·•:\-]\s*)?[\w .’\'\-]+:?\s+(?:(?:over|under|higher|lower|more|less|o|u)\s+\d{1,3}(?:\.\d+)?|\d{1,3}\+)\s+[a-z0-9]',re.I)
+    wrap_end=re.compile(r'(?:\d+\+|\d+\.5|\b(?:over|under|higher|lower|more|less|passing|rushing|receiving|pass|rush|rec|anytime|made|3-pt|3pt|fantasy|longest|total|field|extra|free|defensive|offensive|shots|goalie|power|time|earned|pitching|hitter|pitcher|stolen|home|base))$',re.I)
+    bare_num_re=re.compile(r'^(\d{1,3}(?:\.5)?)$')
+    bare_num_stat_re=re.compile(rf'^(\d{{1,3}}(?:\.5)?)\s+({STAT_RE})$',re.I)
+    stat_only_re=re.compile(rf'^({STAT_RE})$',re.I)
+    side_word_re=re.compile(r'^(over|under|higher|lower|more|less)$',re.I)
     lines=[]; ctx=None
     for raw in text.splitlines():
         s=raw.strip().strip('.,;:')
         if not s: continue
+        if TEAM_POS_RE.fullmatch(s): continue
+        if side_word_re.fullmatch(s):
+            # Keep bare direction words briefly so PrizePicks card rows ("24.5" / "Pts+Rebs+Asts" / "More") can assemble
+            lines.append(s)
+            continue
         if NOISE_RE.fullmatch(s): continue
         if re.search(r'\b(?:to\s+win|moneyline|money\s+line|ml)\b',s,re.I) and moneyline.parse_team_leg(s):
             lines.append(_attach_matchup(s,ctx))
@@ -763,41 +866,68 @@ def clean_ocr(text):
             mp=_matchup_pair(s)
             if mp: ctx=mp
             continue
-        if re.search(r'\b(picks?|power play|flex play|entry|to win\s+\$?[\d.,]+|payout)\b',s,re.I): continue
+        if re.search(r'\b(picks?|power play|flex play|entry|to win\s+\$?[\d.,]+|payout|place order|max payout)\b',s,re.I): continue
         s_clean=re.sub(r'^[^\w]+|(?:^[a-z]{1,2}\s+(?=(?:over|under|higher|lower|more|less|yes|no)\b))','',s,flags=re.I).strip()
         if s_clean: lines.append(s_clean)
-    # Rejoin narrow iPhone-wrapped lines (e.g. "C.J. Stroud: 2+ passing" + "TDs 43%")
+    # Rejoin narrow iPhone-wrapped lines (e.g. "C.J. Stroud: 2+ passing" + "TDs 43%" or "Steph Curry More 4.5" + "3-PT Made")
     def _is_team_line(x):
         return bool((re.search(r'\b(?:to\s+win|moneyline|money\s+line|ml)\b',x,re.I) and moneyline.parse_team_leg(x)) or moneyline.parse_spread_leg(x) or moneyline.parse_total_leg(x))
+    def _is_full_leg(x):
+        return bool(LEG_RE.fullmatch(re.sub(r'\s+',' ',x)))
+    def _is_next_leg(x):
+        return bool(_is_full_leg(x) or single_leg_re.match(x) or prop_re.match(x))
+    next_name_re=re.compile(r"^(?:(?:yes|no)\s*[·•:\-]\s*)?[A-Z][a-zA-Z.’'\-]+(?:\s+[A-Z][a-zA-Z.’'\-]+){1,3}(?:\s*\([A-Z]{2,4}\))?:?$")
+    cont_re=re.compile(r'^(?:tds?|touchdowns?|yards?|yds?|made|attempted|att|score|points?|pts|rebounds?|rebs?|assists?|asts?|allowed|recorded|thrown|on\s+goal|on\s+ice|play\s+points?|play\s+goals?)(?:\s+(?:\d+(?:\.\d+)?%|[+-]\d{3,4}|@\s*\d+\.\d+|\$\d+(?:\.\d+)?))*$',re.I)
     joined=[]; i=0
     while i<len(lines):
         cur=lines[i]
-        if i+1<len(lines) and not _is_team_line(cur) and not _is_team_line(lines[i+1]) and wrap_end.search(cur) and re.match(r'^[a-zA-Z+]',lines[i+1]) and not name_re.fullmatch(lines[i+1]):
-            joined.append(cur+' '+lines[i+1])
+        nxt=lines[i+1] if i+1<len(lines) else ''
+        wants_join=bool(nxt) and not _is_team_line(cur) and not _is_team_line(nxt) and not _is_next_leg(nxt) and not side_word_re.fullmatch(cur) and not side_word_re.fullmatch(nxt) and re.match(r'^[a-zA-Z0-9+]',nxt) and not next_name_re.fullmatch(nxt) and ((wrap_end.search(cur) and not _is_full_leg(cur)) or (cont_re.fullmatch(nxt) and bool(re.search(r'(?:\d+\+|\d+\.5)',cur))))
+        if wants_join:
+            joined.append(cur+' '+nxt)
             i+=2
         else:
             joined.append(cur)
             i+=1
-    out=[]; pending=None
+    out=[]; pending=None; p_num=None; p_stat=None
     for s in joined:
         if re.search(r'\b(?:to\s+win|moneyline|money\s+line|ml)\b',s,re.I) and moneyline.parse_team_leg(s):
-            if pending: pending=None
+            pending=p_num=p_stat=None
             out.append(s)
             continue
         if moneyline.parse_spread_leg(s) or moneyline.parse_total_leg(s):
-            if pending: pending=None
+            pending=p_num=p_stat=None
             out.append(s)
             continue
         if LEG_RE.fullmatch(re.sub(r'\s+',' ',s)) or single_leg_re.match(s):
-            if pending: pending=None
+            pending=p_num=p_stat=None
             out.append(s)
             continue
         if pending and prop_re.match(s):
             out.append(pending.rstrip(':')+' '+s)
-            pending=None
+            pending=p_num=p_stat=None
+            continue
+        # PrizePicks multi-line card assembly: Name -> [num] -> [stat] -> More/Less
+        m_ns=bare_num_stat_re.fullmatch(s)
+        if pending and m_ns:
+            p_num,p_stat=m_ns.group(1),m_ns.group(2)
+            continue
+        m_num=bare_num_re.fullmatch(s)
+        if pending and m_num and p_num is None:
+            p_num=m_num.group(1)
+            continue
+        if pending and p_num is not None and p_stat is None and stat_only_re.fullmatch(s):
+            p_stat=s
+            continue
+        if pending and p_num is not None and p_stat is not None and side_word_re.fullmatch(s):
+            out.append(f"{pending.rstrip(':')} {s} {p_num} {p_stat}")
+            pending=p_num=p_stat=None
+            continue
+        if side_word_re.fullmatch(s):
+            pending=p_num=p_stat=None
             continue
         if pending:
-            pending=None
+            pending=p_num=p_stat=None
         if prop_re.match(s):
             out.append(s)
         elif name_re.match(s):

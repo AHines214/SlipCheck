@@ -24,13 +24,14 @@ CREATE TABLE IF NOT EXISTS extra_box(
 CREATE INDEX IF NOT EXISTS extra_by_name ON extra_box(lg, lookup, day);
 """
 
-NHL_STATS = {'goals', 'nhl_ast', 'nhl_pts', 'sog', 'saves', 'nhl_ppp', 'nhl_ppg', 'nhl_pim', 'nhl_pm', 'nhl_toi', 'nhl_ga', 'nhl_sa'}
+NHL_STATS = {'goals', 'nhl_ast', 'nhl_pts', 'sog', 'saves', 'nhl_ppp', 'nhl_ppg', 'nhl_pim', 'nhl_pm', 'nhl_toi', 'nhl_ga', 'nhl_sa', 'nhl_fs'}
 MLB_BAT_STATS = {'mlb_h', 'mlb_hr', 'mlb_rbi', 'mlb_tb', 'mlb_runs', 'mlb_bb', 'mlb_so', 'mlb_sb', 'mlb_hrr', 'mlb_rr', 'mlb_1b', 'mlb_2b', 'mlb_3b', 'mlb_ab', 'mlb_pa'}
 MLB_PIT_STATS = {'mlb_outs', 'mlb_k', 'mlb_er', 'mlb_ha', 'mlb_bba', 'mlb_pitches', 'mlb_hra', 'mlb_bf', 'mlb_qs'}
 STAT_COL = {
     'goals': 'goals', 'nhl_ast': 'assists', 'nhl_pts': 'nhl_pts', 'sog': 'sog', 'saves': 'saves',
     'nhl_ppp': 'nhl_ppp', 'nhl_ppg': 'nhl_ppg', 'nhl_pim': 'nhl_pim', 'nhl_pm': 'nhl_pm',
     'nhl_toi': 'nhl_toi', 'nhl_ga': 'nhl_ga', 'nhl_sa': 'nhl_sa',
+    'nhl_fs': 'CASE WHEN goals IS NOT NULL AND assists IS NOT NULL AND sog IS NOT NULL THEN 8.0*goals + 5.0*assists + 1.5*sog END',
     'mlb_h': 'mlb_h', 'mlb_hr': 'mlb_hr', 'mlb_rbi': 'mlb_rbi', 'mlb_tb': 'mlb_tb',
     'mlb_runs': 'mlb_runs', 'mlb_bb': 'mlb_bb', 'mlb_so': 'mlb_so', 'mlb_sb': 'mlb_sb',
     'mlb_2b': 'mlb_2b', 'mlb_3b': 'mlb_3b', 'mlb_ab': 'mlb_ab', 'mlb_pa': 'mlb_pa',

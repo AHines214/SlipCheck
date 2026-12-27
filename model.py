@@ -31,7 +31,7 @@ COUNT_STATS = {'triples', 'tpa', 'fga', 'fta', 'tov', 'oreb', 'dreb', 'stl', 'bl
                'passtd', 'rushtd', 'rectd', 'anytd', 'totaltd', 'catches', 'rush', 'att', 'targets', 'comp', 'ints', 'sacks_taken',
                'pass_fd', 'rush_fd', 'rec_fd', 'fuml', 'fgm_k', 'fg_att', 'patm', 'offsnaps', 'defsnaps',
                'def_sacks', 'tkl_solo', 'tkl_ast', 'tackles', 'tfl', 'def_int', 'pdef', 'qb_hits', 'ff'}
-YARD_STATS = {'passyd', 'rushyd', 'recyd', 'rushrec', 'passrush', 'longrush', 'longrec', 'fg_long', 'kick_pts', 'pts', 'reb', 'ast', 'pra', 'pr', 'pa', 'ra', 'load', 'pm'}
+YARD_STATS = {'passyd', 'rushyd', 'recyd', 'rushrec', 'passrush', 'longrush', 'longrec', 'fg_long', 'kick_pts', 'pts', 'reb', 'ast', 'pra', 'pr', 'pa', 'ra', 'load', 'pm', 'nba_fs', 'nfl_fs'}
 
 
 # ---------- Math helpers (pure stdlib) ----------
