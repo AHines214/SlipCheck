@@ -4,3 +4,5 @@ Next collect prospective timestamped reports and forecasts, test time-aware base
 
 ## 2026-12-28
 Public benchmark ledger and performance dashboard added. Five form-v1 networks in shadow evaluation, 292 initial scheduled forecasts. 59 Python tests, replay, panel checks and archive refresh idempotence passed. See README for promotion and rollback.
+
+Workload ensemble evaluation: see PRECISION.md. Shadow only. 292-row in-memory repeat check passed. Keep prior benchmarks unchanged.

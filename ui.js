@@ -958,6 +958,10 @@ function showMonitor(area,data){
       const byPlayer=details(box,'By player · Brier score');
       table(byPlayer,['Player','Games','Baseline',m.version],m.players.map(p=>[p.name,p.n,p.baseline.brier.toFixed(4),p.candidate.brier.toFixed(4)]));
     }else el(box,'p','No graded forecasts yet. Results appear after final scores and player stats arrive.');
+    const comparison=details(box,'Workload ensemble · evaluation only');
+    const paired=m.blend?.scores;
+    el(comparison,'p',(m.blend?.pending||0)+' pending · '+(paired?.n||0)+' graded on matching lines. User forecasts are unchanged.','quiet');
+    if(paired)table(comparison,['Model','Brier','Log loss'],[['Baseline',paired.baseline.brier,paired.baseline.loss],['Blend',paired.candidate.brier,paired.candidate.loss]]);
     const study=details(box,'Historical validation · separate from live results');
     el(study,'p',h.train_n.toLocaleString()+' training examples · '+h.validation_n.toLocaleString()+' held out. Lower Brier is better.');
     for(const [title,value] of [['Constant',h.constant_brier],[m.version,h.validation_brier]]){

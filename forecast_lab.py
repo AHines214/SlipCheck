@@ -318,6 +318,14 @@ def report(db):
             history={k:m[k] for k in ("train_n","validation_n","validation_brier","constant_brier")},
             drift=drift,all=metrics(valid),recent=metrics(valid[:100]),
             players=[dict(name=g[0][4],**metrics(g)) for g in sorted(players.values(),key=len,reverse=True)]))
+    if db.execute("SELECT 1 FROM sqlite_master WHERE name='shadow_scores'").fetchone():
+        for market in result["markets"]:
+            pairs=db.execute("""SELECT f.day,f.baseline,s.prob,f.outcome,f.settled FROM shadow_scores s
+                JOIN lab_forecasts f USING(lg,stat,day,pid)
+                WHERE s.version='blend-v1' AND f.version=? AND f.lg=? AND f.stat=?""",
+                (VERSION,market["lg"],market["stat"])).fetchall()
+            market["blend"]=dict(pending=sum(r[4] is None for r in pairs),
+                                 scores=metrics([r[:4] for r in pairs if r[3] is not None]))
     return result
 
 
