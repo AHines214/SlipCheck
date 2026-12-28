@@ -108,3 +108,7 @@ Five 12-unit tanh networks share training examples across players within a stati
 Only prospectively issued forecasts with the same baseline fingerprint qualify. A baseline retune can reset eligible counts. Require 20 graded dates and at least 100 outcomes in each chronological half. Both halves must improve Brier by at least 0.002, improve log loss and clear a two-standard-error daily gain heuristic. Limit accuracy regression to one percentage point and absolute bias regression to two points. This repeated check is an operational heuristic, not a formal significance test. Active selections revert on failing the gate. Only matching pregame overs at the identical line, date, player, team and opponent can use the promoted probability. Usage-adjusted slip forecasts retain their baseline. Set SLIPCHECK_BASELINE_ONLY=1 to bypass neural serving.
 
 The dashboard flags stale refreshes after 12 hours and input shifts over 0.75 training standard deviations in the latest 200 samples once at least 30 exist. Small groups are descriptive only. The most recent 100 outcomes are compared with the full history. Bias is average predicted probability minus observed over rate.
+
+## Combined forecast research
+
+See the [time-split ablation study](HYBRID.md) for the impact of injury reports, referee history, player graphs and workload scenarios. The experiment runs offline and leaves live forecasts unchanged.

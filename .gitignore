@@ -16,3 +16,6 @@ screenshots/
 !pack.db.xz
 
 precision-results/
+context-crews.txt
+context-injury.csv
+context-cache.sqlite*
