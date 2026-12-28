@@ -919,3 +919,60 @@ api('/screen.json').then(r=>{
   }
   el(area,'p','35 candidates per league. Training seasons 2021–23, validation 2024. The 2025 test season remains untouched. Results may reflect multiple comparisons.')
 }).catch(()=>{});
+
+function showMonitor(area,data){
+  area.replaceChildren();
+  const pct=x=>(100*x).toFixed(1)+'%';
+  const names={pts:'Points',ast:'Assists',reb:'Rebounds',triples:'Made threes',recyd:'Receiving yards'};
+  const perf=data.performance;
+  el(area,'p','Public pregame benchmarks · independent of your saved slips. Lines are the prior median rounded down plus 0.5, not sportsbook prices.','quiet');
+  if(perf.requests)el(area,'p','Last '+perf.requests+' POSTs on this server · p95 '+perf.p95_ms+' ms · '+perf.errors+' server errors','quiet');
+  if(!data.markets.length){el(area,'p','Waiting for the first model refresh.');return}
+  const age=Date.now()-Date.parse(data.updated);
+  el(area,'p','Updated '+new Date(data.updated).toLocaleString()+(age>12*3600000?' · Refresh overdue':''),age>12*3600000?'c-mid':'quiet');
+  const menu=el(area,'select');
+  menu.setAttribute('aria-label','Sport and statistic');
+  data.markets.forEach((m,i)=>{el(menu,'option',m.lg+' · '+names[m.stat]).value=String(i)});
+  const box=el(area,'div');
+  function draw(){
+    box.replaceChildren();
+    const m=data.markets[+menu.value],h=m.history;
+    el(box,'p','Serving '+(m.active?m.version+' on eligible lines':'baseline')+' · '+m.reason);
+    el(box,'p','Last box score '+(data.last_box[m.lg]||'unknown')+' · availability '+(data.last_injury[m.lg]||'unknown'),'quiet');
+    const cards=el(box,'div','','cards');
+    for(const [key,val] of [['Graded',m.all?.n||0],['Pending',m.pending],['Voided',m.void]]){
+      const tile=el(cards,'div');el(tile,'span',key);el(tile,'strong',String(val));
+    }
+    if(m.drift.length)el(box,'p','Input shift vs training: '+m.drift.join(', ').replaceAll('_',' '),'c-mid');
+    if(m.all){
+      const rows=[];
+      for(const [label,group] of [['All',m.all],['Recent',m.recent]]){
+        if(label==='Recent'&&group.n===m.all.n)continue;
+        for(const [key,title] of [['baseline','Baseline'],['candidate',m.version]]){
+          const v=group[key];
+          rows.push([label+' '+group.n,title,v.brier.toFixed(4),v.loss.toFixed(4),pct(v.accuracy),pct(v.bias)]);
+        }
+      }
+      table(box,['Sample','Model','Brier','Log loss','Accuracy','Bias'],rows);
+      el(box,'p','Lower Brier and log loss are better. Accuracy uses a 50% cutoff. Positive bias means the model predicted overs too often.','quiet');
+      const byPlayer=details(box,'By player · Brier score');
+      table(byPlayer,['Player','Games','Baseline',m.version],m.players.map(p=>[p.name,p.n,p.baseline.brier.toFixed(4),p.candidate.brier.toFixed(4)]));
+    }else el(box,'p','No graded forecasts yet. Results appear after final scores and player stats arrive.');
+    const study=details(box,'Historical validation · separate from live results');
+    el(study,'p',h.train_n.toLocaleString()+' training examples · '+h.validation_n.toLocaleString()+' held out. Lower Brier is better.');
+    for(const [title,value] of [['Constant',h.constant_brier],[m.version,h.validation_brier]]){
+      const line=el(study,'div','','lab-bar');
+      el(line,'span',title);
+      const bar=el(line,'meter');bar.min=0;bar.max=Math.max(h.constant_brier,h.validation_brier);bar.value=value;
+      bar.setAttribute('aria-label',title+' Brier score');
+      el(line,'strong',value.toFixed(4));
+    }
+  }
+  menu.onchange=draw;draw();
+}
+$('#monitor').addEventListener('toggle',async function(){
+  if(!this.open)return;
+  const area=$('#model-report');area.textContent='Loading performance…';
+  try{showMonitor(area,await api('/monitor'))}
+  catch{area.textContent='Performance unavailable. Close and reopen to retry.'}
+});

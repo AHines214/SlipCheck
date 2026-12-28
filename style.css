@@ -407,3 +407,8 @@ footer{padding:30px 0 46px;border-top:1px solid rgba(255,255,255,.12)}
 .sample-info p{color:var(--quiet);line-height:1.5;margin:10px 0}
 .sample-values{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 .sample-values span{font-variant-numeric:tabular-nums;border:1px solid var(--line);padding:4px 8px;border-radius:6px}
+
+#model-report select{background:var(--bg);color:var(--ink);padding:10px;border:1px solid var(--line);border-radius:10px;width:100%;font:inherit}
+#model-report p{line-height:1.5;font-size:.92rem}
+.lab-bar{display:grid;grid-template-columns:6em 1fr 4em;align-items:center;gap:8px;margin:10px 0;font-variant-numeric:tabular-nums}
+.lab-bar meter{width:100%;min-width:0;accent-color:var(--lime)}

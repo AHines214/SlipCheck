@@ -1,4 +1,5 @@
 """Single-user local NBA historical replay. Python 3.10+."""
+import forecast_lab, time, threading, collections
 import history,players,features,model,extrasports,moneyline,scoreboard
 import csv, datetime as dt, json, math, os, pathlib, re, sqlite3, subprocess, sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -756,10 +757,14 @@ def analyze(db,q):
                 use_opp=slip_opp or fit['opponent']
                 if fit['model_prob'] is not None:
                     factors=list(fit['factors'] or [])
+                    promoted=forecast_lab.promoted(db,lg,col,cut,pid,use_opp,use_club,line,side) if usage_mult==1 else None
+                    if promoted is not None:
+                        fit["model_prob"]=promoted
+                        factors=["Forecast from "+forecast_lab.VERSION+" pregame snapshot"]
                     if usage_mult>1.005 and boost_outs:
                         bnames=', '.join(f"{o['name']} ({o['status']})" for o in boost_outs[:3])
                         factors.append(f"Teammate out boost: +{100*(usage_mult-1.0):.1f}% expected usage with {bnames}")
-                    md=dict(prob=fit['model_prob'],base_prob=fit['base_prob'],hidden_delta=fit['hidden_delta'],
+                    md=dict(prob=fit['model_prob'],version=forecast_lab.VERSION if promoted is not None else "baseline",base_prob=fit['base_prob'],hidden_delta=fit['hidden_delta'],
                         ci95=fit['ci95'],factors=factors,two_stage=fit.get('two_stage'),
                         sample=fit['sample'],last10_rate=fit['last10_rate'],club_rate=fit['club_rate'],
                         club_n=fit['club_n'],club=use_club,opp=use_opp,opp_mult=fit['opp_mult'],
@@ -984,7 +989,23 @@ def ocr(data):
         raise ValueError('Could not read that image'+(f': {detail}' if detail else '.'))
     return clean_ocr(proc.stdout.decode(errors='ignore'))
 
+_latencies=collections.deque(maxlen=500)
+_perf_lock=threading.Lock()
+
+
+def performance():
+    with _perf_lock:
+        observations=list(_latencies)
+    times=sorted(ms for ms,_ in observations)
+    return dict(requests=len(times),errors=sum(code>=500 for _,code in observations),
+                p95_ms=round(times[math.ceil(.95*len(times))-1]) if times else None)
+
+
 class Handler(BaseHTTPRequestHandler):
+    def send_response(self,code,message=None):
+        self.response_status=code
+        super().send_response(code,message)
+
     def send(self,data,typ='application/json',code=200):
         self.send_response(code)
         self.send_header('Content-Type',typ+'; charset=utf-8')
@@ -1003,6 +1024,10 @@ class Handler(BaseHTTPRequestHandler):
         if PUBLIC_ORIGIN: allowed_origins.add(PUBLIC_ORIGIN)
         return origin in allowed_origins
     def do_GET(self):
+        if self.path=='/monitor' and self.valid():
+            from contextlib import closing
+            with closing(connect(ROOT/'history.sqlite')) as db:
+                return self.send(dict(forecast_lab.report(db),performance=performance()))
         if self.path=='/health': return self.send(b'ok','text/plain')
         if self.valid() and self.path=='/database':
             return self.send(COVERAGE)
@@ -1012,7 +1037,10 @@ class Handler(BaseHTTPRequestHandler):
             from contextlib import closing
             with closing(connect(ROOT/'history.sqlite')) as db:
                 if self.path=='/coverage': return self.send(history.coverage(db))
-                if self.path=='/scoreboard': return self.send(scoreboard.summary(db))
+                if self.path=='/scoreboard':
+                    summary=scoreboard.summary(db)
+                    if PUBLIC_HOST: summary.pop('recent',None)
+                    return self.send(summary)
                 return self.send([dict(zip(history.FIELDS,r)) for r in db.execute('SELECT * FROM results ORDER BY day DESC')])
         if self.valid() and self.path=='/': return self.send((ROOT/'index.html').read_bytes(),'text/html')
         if self.valid() and self.path=='/manual':
@@ -1023,6 +1051,15 @@ class Handler(BaseHTTPRequestHandler):
         if self.valid() and self.path=='/favicon.ico': return self.send(b'',code=204)
         self.send_error(404)
     def do_POST(self):
+        started=time.monotonic()
+        self.response_status=500
+        try:
+            return self.handle_post()
+        finally:
+            with _perf_lock:
+                _latencies.append(((time.monotonic()-started)*1000,self.response_status))
+
+    def handle_post(self):
         if not self.valid() or self.headers.get('X-Local')!='1': return self.send_error(403)
         try:
             size=int(self.headers.get('Content-Length','0'))
@@ -1068,13 +1105,16 @@ class Handler(BaseHTTPRequestHandler):
                             ln=base_line+k*step
                             if ln<0.5: continue
                             fit=model.fit_leg(db,lg,pid,col,side,ln,cut,rows=rows)
+                            promoted=forecast_lab.promoted(db,lg,col,cut,pid,fit.get("opponent"),fit["club"],ln,side)
+                            if promoted is not None:
+                                fit["model_prob"]=promoted
                             lines_out.append(dict(line=ln,prob=fit['model_prob'],raw_rate=fit['raw_rate'],games=fit['games'],current=(k==0)))
                         return self.send(dict(lines=lines_out))
                     if self.path=='/import':
                         return self.send(resolve(q,db,analyze))
                     if demo: ingest(db,ROOT/'fixture.csv')
                     res=analyze(db,q)
-                    if not demo and res.get('legs'):
+                    if not demo and not PUBLIC_HOST and res.get('legs'):
                         try:
                             d=date(str(q.get('day'))).isoformat() if q.get('day') else (dt.datetime.now(dt.timezone.utc)-dt.timedelta(hours=6)).date().isoformat()
                             scoreboard.record(db,res['legs'],d)

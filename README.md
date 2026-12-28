@@ -90,3 +90,21 @@ research.py generates 35 candidates per league from seven additional home-minus-
 The sample panel shows the latest recorded game before the analysis date and the newest ten available values. Effective sample size is the square of the sum of recency and team weights divided by their sum of squares. It describes weight concentration, not forecast accuracy. The panel opens automatically below ten effective games or for a gap longer than ten days in the NBA or 21 days in the NFL. These are display thresholds only. A long gap can reflect rest, offseason or incomplete data.
 
 Run `bash run.sh check` and `node test_sample_ui.cjs` to check the server, replay and panel logic. The player snapshot excludes same-day and future names and positions.
+
+## Model performance
+
+Open **Model performance** below the slip form or GET /monitor. The public sample is independent of browser Track record. Hosted analysis no longer logs submitted legs to the local scoreboard. The monitor contains public player aggregates and anonymous POST counts, p95 time and server errors over the last 500 requests since process start.
+
+### Forecast ledger
+
+The scheduled refresh runs forecast_lab.py before repacking the database. SQLite keeps model weights, ledger rows, feature snapshots and activation history across Render deployments. The refresh uses a rolling 24-hour horizon, an initial 30-minute start buffer and a final 15-minute issuance check. Each player, stat and date gets at most one forecast. Lines are the floor of the median of up to 20 prior appearances plus 0.5. These are public benchmark overs, not actual ticket prices or return estimates. The sample selects players in the last lineup with 12 prior appearances, recent workload of at least 10, positive median and a gap of at most 30 days.
+
+Grading requires a final result and matching player appearance with positive workload at least eight hours after scheduled start. Missing results expire after seven days. Rescheduled or nonparticipating cases can be voided. No private tickets or user identifiers go into these tables.
+
+### Models and release policy
+
+Five 12-unit tanh networks share training examples across players within a statistic. They use player-specific prior form, opportunity and workload, team lineup turnover, opponent residuals, rest and venue. Team availability counts and dates are archived separately. They are excluded from neural training because historical reports lack reliable publication timestamps. The constant comparison uses the training prevalence. Train from September 2023 through August 2025 with prior history for features, validate from September 2025 through June 2026. Set a new VERSION to train a new generation and keep existing weights. NumPy is required only when training a missing generation.
+
+Only prospectively issued forecasts with the same baseline fingerprint qualify. A baseline retune can reset eligible counts. Require 20 graded dates and at least 100 outcomes in each chronological half. Both halves must improve Brier by at least 0.002, improve log loss and clear a two-standard-error daily gain heuristic. Limit accuracy regression to one percentage point and absolute bias regression to two points. This repeated check is an operational heuristic, not a formal significance test. Active selections revert on failing the gate. Only matching pregame overs at the identical line, date, player, team and opponent can use the promoted probability. Usage-adjusted slip forecasts retain their baseline. Set SLIPCHECK_BASELINE_ONLY=1 to bypass neural serving.
+
+The dashboard flags stale refreshes after 12 hours and input shifts over 0.75 training standard deviations in the latest 200 samples once at least 30 exist. Small groups are descriptive only. The most recent 100 outcomes are compared with the full history. Bias is average predicted probability minus observed over rate.

@@ -34,6 +34,14 @@ jobs:
             python3 model.py --tune
           fi
 
+      - name: Settle public benchmarks and record new forecasts
+        env:
+          OPENBLAS_NUM_THREADS: "1"
+        run: |
+          python3 -m pip install numpy==2.2.6
+          python3 -m unittest test_forecast_lab
+          python3 forecast_lab.py
+
       - name: Repack pack.db.xz from updated history.sqlite
         run: |
           python3 - <<'PY'
