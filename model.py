@@ -829,6 +829,16 @@ def hidden_context(db, lg, club, opponent, cut, stat, side, rows, opp_mult=1.0, 
 
 # ---------- Per-leg statistical model ----------
 
+def sample_summary(rows, weights, cut):
+    """Summarize the actual inputs to the recency-weighted player estimate."""
+    newest = str(rows[0][0])
+    gap = (dt.date.fromisoformat(str(cut)) - dt.date.fromisoformat(newest)).days
+    effective = sum(weights)**2 / sum(w*w for w in weights)
+    return dict(games=len(rows), newest=newest, gap_days=gap,
+                effective_games=round(effective, 1),
+                recent=[float(row[4]) for row in rows[:10]])
+
+
 def fit_leg(db, lg, pid, stat, side, threshold, cut, opponent=None, rows=None, use_opp=True, params=None, use_hidden=True, usage_mult=1.0):
     """Return recency/club/opponent + Ridge hidden-variable + PAV-calibrated probability & Wilson 95% CI."""
     if rows is None:
@@ -933,6 +943,7 @@ def fit_leg(db, lg, pid, stat, side, threshold, cut, opponent=None, rows=None, u
     return dict(
         games=n,
         eff_n=round(eff_n, 1),
+        sample=sample_summary(rows, weights, cut),
         model_prob=round(model_prob, 4),
         base_prob=round(base_prob, 4),
         hidden_delta=round(hidden_delta, 4),

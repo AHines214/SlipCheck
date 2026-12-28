@@ -84,3 +84,9 @@ The schedule uses starting years. Regular seasons beginning 2021 through 2025 ar
 ## Research design
 
 research.py generates 35 candidates per league from seven additional home-minus-away indicators and 28 pairwise interactions. The baseline is a logistic regression on smoothed season win-rate difference with intercept. Each candidate is fit separately with fixed L2 regularization and training-only scaling. Inputs are collected before updating the day's games. Games with fewer than three prior season games on either side, ties, neutral venues and trips from an unknown neutral location are excluded. Train on starting years 2021–23, compare Brier score and log loss in 2024, leave 2025 out. A lower score on one validation period after multiple comparisons can be chance. Candidate selection is not promoted into live estimates. No neural network weights are shipped.
+
+## Player history and replay checks
+
+The sample panel shows the latest recorded game before the analysis date and the newest ten available values. Effective sample size is the square of the sum of recency and team weights divided by their sum of squares. It describes weight concentration, not forecast accuracy. The panel opens automatically below ten effective games or for a gap longer than ten days in the NBA or 21 days in the NFL. These are display thresholds only. A long gap can reflect rest, offseason or incomplete data.
+
+Run `bash run.sh check` and `node test_sample_ui.cjs` to check the server, replay and panel logic. The player snapshot excludes same-day and future names and positions.

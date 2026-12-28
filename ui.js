@@ -495,7 +495,7 @@ function legReason(l,refP,isTeam){
       const l10Pct=Math.round(100*md.last10_rate);
       const diff=md.last10_rate-l.historical_rate;
       const trend=diff>=0.10?' — hot lately':(diff<=-0.10?' — cooling off':'');
-      cues.push(`hit ${hrPct}% of past ${l.games} games (${l10Pct}% last 10${trend})`);
+      cues.push(`hit ${hrPct}% of past ${l.games} games (${l10Pct}% last ${md.sample?.recent?.length??Math.min(10,l.games||10)}${trend})`);
     }else{
       cues.push(`hit ${hrPct}% of past ${l.games} games`);
     }
@@ -586,6 +586,20 @@ function renderThingsToConsider(card,l,isTeam){
   for(const o of outs)el(ul,'li',o,'out-item');
   for(const it of items)el(ul,'li',it.text,it.cls);
 }
+function renderSample(card, sample, league){
+  if(!sample?.recent?.length)return;
+  const box=el(card,'details','','sample-info');
+  const lag=sample.gap_days;
+  const caution=lag>(league==='NFL'?21:10)||sample.effective_games<10;
+  const label=sample.games+' games · latest '+sample.newest;
+  el(box,'summary',label,caution?'c-mid':'');
+  if(caution)box.open=true;
+  el(box,'p','Last recorded game was '+lag+' day'+(lag===1?'':'s')+' before the analysis date. A gap can reflect missing data, rest or the offseason.');
+  el(box,'strong','Recent results · newest first');
+  const values=el(box,'div','','sample-values');
+  for(const v of sample.recent)el(values,'span',String(v));
+  el(box,'p','After weighting by recency and team, the sample is equivalent in size to '+sample.effective_games+' equally weighted games. This does not measure forecast accuracy.');
+}
 function renderLegs(r){
   out.replaceChildren();msg.textContent=r.summary;
   renderSnapshot(r);
@@ -649,14 +663,15 @@ function renderLegs(r){
         const e=md.edge, esign=e>=0?'+':'', edir=e>=0.03?'higher than market · value':(e<=-0.03?'lower than market · overpriced':'close to market · fair');
         items.push(['vs. Market',esign+(100*e).toFixed(1)+'% ('+edir+')',e>=0.03?'c-good':(e<=-0.03?'c-bad':'c-mid')]);
       }
-      if(l.hits!=null)items.push(['Past 50 games',(100*l.historical_rate).toFixed(1)+'% ('+l.hits+'/'+l.games+')',probTier(l.historical_rate).cls]);
-      if(md?.last10_rate!=null)items.push(['Last 10 games',(100*md.last10_rate).toFixed(1)+'%',probTier(md.last10_rate).cls]);
+      if(l.hits!=null)items.push(['Past '+l.games+' games',(100*l.historical_rate).toFixed(1)+'% ('+l.hits+'/'+l.games+')',probTier(l.historical_rate).cls]);
+      if(md?.last10_rate!=null)items.push(['Last '+(md.sample?.recent?.length??Math.min(10,l.games||10))+' games',(100*md.last10_rate).toFixed(1)+'%',probTier(md.last10_rate).cls]);
       if(md?.club_rate!=null&&items.length<4)items.push([md.club+' ('+md.club_n+' games)',(100*md.club_rate).toFixed(1)+'%',probTier(md.club_rate).cls]);
       if(!items.length)items.push(['Games played',l.games+' games','']);
       for(const [k,v,cls] of items){
         const tile=el(grid,'div');el(tile,'span',k);el(tile,'strong',v,cls)
       }
     }
+    if(!isTeam)renderSample(card,md?.sample,l.league);
     renderThingsToConsider(card,l,isTeam);
   });
 }

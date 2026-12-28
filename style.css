@@ -401,3 +401,9 @@ footer{padding:30px 0 46px;border-top:1px solid rgba(255,255,255,.12)}
   .strip .row:last-child{border:0}
   .strip .row span:nth-child(even){text-align:right}
 }
+
+.sample-info{margin:12px 0;padding:12px 14px;border:1px solid var(--line);border-radius:12px;font-size:.9rem}
+.sample-info summary{cursor:pointer;font-weight:700}
+.sample-info p{color:var(--quiet);line-height:1.5;margin:10px 0}
+.sample-values{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.sample-values span{font-variant-numeric:tabular-nums;border:1px solid var(--line);padding:4px 8px;border-radius:6px}

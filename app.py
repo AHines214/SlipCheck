@@ -372,6 +372,14 @@ def _active_roster(db,lg,cut):
         _ROSTER_CACHE[ck]=rows
     return rows
 
+def player_snapshot(db, lg, pid, cut):
+    """Resolve display name and simulation position as of the prediction cutoff."""
+    return db.execute(
+        "SELECT name, pos FROM box WHERE lg=? AND pid=? AND day<? ORDER BY day DESC LIMIT 1",
+        (lg, pid, str(cut)),
+    ).fetchone()
+
+
 def find_player_smart(db,lg,name,cut,col=None):
     pid=players.find(db,lg,name,cut)
     if pid: return pid,name
@@ -711,7 +719,7 @@ def analyze(db,q):
         if active_db:
             pid,resolved_name=find_player_smart(db,lg,name,cut,col=col)
             if pid:
-                nm_row=db.execute("SELECT name FROM box WHERE lg=? AND pid=? ORDER BY day DESC LIMIT 1",(lg,pid)).fetchone()
+                nm_row=player_snapshot(db,lg,pid,cut)
                 canon=nm_row[0] if nm_row and nm_row[0] else resolved_name
                 report['player']=canon
                 report['pid']=pid
@@ -747,14 +755,13 @@ def analyze(db,q):
                 use_club=fit['club'] or cur_club
                 use_opp=slip_opp or fit['opponent']
                 if fit['model_prob'] is not None:
-                    pos_row=db.execute("SELECT pos FROM box WHERE lg=? AND pid=? ORDER BY day DESC LIMIT 1",(lg,pid)).fetchone()
                     factors=list(fit['factors'] or [])
                     if usage_mult>1.005 and boost_outs:
                         bnames=', '.join(f"{o['name']} ({o['status']})" for o in boost_outs[:3])
                         factors.append(f"Teammate out boost: +{100*(usage_mult-1.0):.1f}% expected usage with {bnames}")
                     md=dict(prob=fit['model_prob'],base_prob=fit['base_prob'],hidden_delta=fit['hidden_delta'],
                         ci95=fit['ci95'],factors=factors,two_stage=fit.get('two_stage'),
-                        last10_rate=fit['last10_rate'],club_rate=fit['club_rate'],
+                        sample=fit['sample'],last10_rate=fit['last10_rate'],club_rate=fit['club_rate'],
                         club_n=fit['club_n'],club=use_club,opp=use_opp,opp_mult=fit['opp_mult'],
                         usage_mult=fit.get('usage_mult',1.0),
                         w_mean=fit['w_mean'],confidence=fit['confidence'])
@@ -765,7 +772,7 @@ def analyze(db,q):
                     game_tag='|'.join(sorted([use_club,use_opp])) if (use_club and use_opp) else ''
                     leg_spec=dict(label=f'{canon} {side} {line} {label}',lg=lg,pid=pid,stat=col,side=side,
                         threshold=line,cut=cut,club=use_club,game=game_tag,
-                        pos=(pos_row[0] if pos_row else ''),model_prob=fit['model_prob'],
+                        pos=(nm_row[1] if nm_row else ''),model_prob=fit['model_prob'],
                         market_prob=mkt_p,rows=fit['rows'])
                     specs.append(leg_spec)
         if n>=20:
